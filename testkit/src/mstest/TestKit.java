@@ -299,6 +299,11 @@ public class TestKit extends Mod{
                     Vars.player.unit().addBuild(new mindustry.entities.units.BuildPlan(tx, ty, 0, Blocks.copperWall));
                 }
                 for(var sb : stoppedBelts) sb.enabled = false;
+                for(var nb : glassNeighbours){
+                    if(!nb.isValid()) continue;
+                    nb.rotation = 0f;
+                    nb.recoilOffset.set(-14f, 0f);
+                }
                 if(glassSpin != 0f){
                     // glassspin=S: the glass rig's heads swing back and forth (S times the usual pace) and fire now and then
                     for(int i = 0; i < glassHeads.size; i++){
@@ -2302,6 +2307,8 @@ public class TestKit extends Mod{
 
     /** The glass rig's turret heads (glassrig), swung and fired by glassspin. */
     final Seq<mindustry.world.blocks.defense.turrets.Turret.TurretBuild> glassHeads = new Seq<>();
+    /** The glass rig's neighbours, each held with its head pushed back over the head beside it (before every frame). */
+    final Seq<mindustry.world.blocks.defense.turrets.Turret.TurretBuild> glassNeighbours = new Seq<>();
     float glassSpin;
 
     /**
@@ -2328,6 +2335,7 @@ public class TestKit extends Mod{
         Block[] tanks = {Blocks.liquidRouter, Blocks.liquidContainer, Blocks.liquidTank, Blocks.liquidRouter};
         Block[] heads = {Blocks.wave, Blocks.tsunami, Blocks.wave, Blocks.tsunami};
         glassHeads.clear();
+        glassNeighbours.clear();
         for(int i = 0; i < 4; i++){
             int y = gy + i * 5;
             var src = Vars.world.tile(gx, y);
@@ -2346,10 +2354,31 @@ public class TestKit extends Mod{
             int hl = after + 2, hx = hl + (heads[i].size - 1) / 2;
             Vars.world.tile(hx, ty).setBlock(heads[i], Vars.player.team(), 0);
             if(Vars.world.build(hx, ty) instanceof mindustry.world.blocks.defense.turrets.Turret.TurretBuild tb) glassHeads.add(tb);
+            // a neighbour whose head reaches over the head's window (a foreshadow right beside it, aimed at it - its head
+            // is larger than its block): the window is to lie under the neighbour the game draws over it, not over all
+            int nx = hl + heads[i].size + 1;
+            Vars.world.tile(nx, ty).setBlock(Blocks.foreshadow, Vars.player.team(), 0);
+            if(Vars.world.build(nx, ty) instanceof mindustry.world.blocks.defense.turrets.Turret.TurretBuild nb) glassNeighbours.add(nb);
             // a still conduit, capped, below the line: full but going nowhere
             Vars.world.tile(gx + 2, y - 2).setBlock(pipes[i], Vars.player.team(), 0);
             var still = Vars.world.build(gx + 2, y - 2);
             if(still != null) still.liquids.add(liquids[i], still.block.liquidCapacity);
+        }
+        // a line of liquid bridges (the reinforced bridge conduit: windows with their arrows left out): right, right,
+        // then up, up - water, from a source
+        int by = gy + 20;
+        var bs = Vars.world.tile(gx, by);
+        bs.setBlock(Blocks.liquidSource, Vars.player.team(), 0);
+        if(bs.build != null) bs.build.configureAny(Liquids.water);
+        Vars.world.tile(gx + 1, by).setBlock(Blocks.reinforcedBridgeConduit, Vars.player.team(), 0);
+        Vars.world.tile(gx + 4, by).setBlock(Blocks.reinforcedBridgeConduit, Vars.player.team(), 0);
+        Vars.world.tile(gx + 5, by).setBlock(Blocks.reinforcedBridgeConduit, Vars.player.team(), 1);
+        Vars.world.tile(gx + 5, by - 3).setBlock(Blocks.reinforcedBridgeConduit, Vars.player.team(), 3);
+        Vars.world.tile(gx + 7, by + 2).setBlock(Blocks.reinforcedBridgeConduit, Vars.player.team(), 2);
+        // (each filled at once: the ones facing down and left are not fed by the line)
+        for(int[] p : new int[][]{{1, 0}, {4, 0}, {5, 0}, {5, -3}, {7, 2}}){
+            var bb = Vars.world.build(gx + p[0], by + p[1]);
+            if(bb != null && bb.liquids != null) bb.liquids.add(Liquids.water, bb.block.liquidCapacity * 0.8f);
         }
         camX = (gx + 13f) * Vars.tilesize;
         camY = (gy + 8f) * Vars.tilesize;

@@ -65,7 +65,7 @@ public class Glass{
     private static Shader shader;
     private static final Blending over = new Blending(Gl.one, Gl.oneMinusSrcAlpha, Gl.one, Gl.oneMinusSrcAlpha);
     private static final Seq<Building> heads = new Seq<>();
-    private static int drawnBlocks, drawnHeads;
+    private static int drawnBlocks, drawnHeads, lastHeads;
 
     // the turret being drawn (read by the shader's apply()): its middle, how far its liquid has slopped (world units), how hard it ripples
     private static float centerX, centerY, sloshX, sloshY, ripple;
@@ -92,11 +92,14 @@ public class Glass{
     static String status(){
         if(failed) return "unavailable";
         if(!built) return "not built";
-        return drawnBlocks + " block(s), " + drawnHeads + " head(s), " + shapes.size + " kind(s)";
+        return drawnBlocks + " block(s), " + lastHeads + " head(s), " + shapes.size + " kind(s)";
     }
 
     private static void queue(){
-        drawnBlocks = drawnHeads = 0;
+        drawnBlocks = 0;
+        // (heads: counted as they are drawn - here, by the turrets' own drawers or the pass - and reported the frame after)
+        lastHeads = drawnHeads;
+        drawnHeads = 0;
         if(!built || shader == null || !on() || !ShaderMod.inWorld() || Vars.world == null || Vars.renderer.pixelate) return;
         // right after the buildings and before their cracks (Layer.blockCracks) and what is laid over blocks (HitHeat,
         // Beams at Layer.blockOver): drawn later, it hid all of those inside the window; still before the shading of
@@ -144,7 +147,9 @@ public class Glass{
                 // what the game leaves out (BlockRenderer.drawBlocks): nothing the fog of war hides
                 if(build.inFogTo(Vars.player.team()) && !build.wasVisible) continue;
                 if(build instanceof Turret.TurretBuild){
-                    heads.add(build);
+                    // (a head the turret's own drawer draws - OwnHead - is not drawn again)
+                    // (nor one with parts left with another drawer: over its parts it would be wrong)
+                    if(((Turret)build.block).drawer instanceof DrawTurret d && !(d instanceof OwnHead) && d.parts.size == 0) heads.add(build);
                     continue;
                 }
                 if(draw(build, of)) drawn++;
@@ -174,46 +179,101 @@ public class Glass{
             Draw.rect(s.region, build.x, build.y, s.w, s.h * (p.yscl < 0 ? -1f : 1f), build.rotdeg());
             return true;
         }
-        Shape s = of[0];
+        // a liquid bridge: the window for the way it faces (its arrow left out); else the one window
+        Shape s = build.block instanceof mindustry.world.blocks.distribution.DirectionLiquidBridge ? of[Mathf.mod(build.rotation, of.length)] : of[0];
         if(s == null) return false;
-        // LiquidRouter.LiquidRouterBuild.draw: tiled liquid frames at amount / capacity, not turned
+        // LiquidRouter.LiquidRouterBuild.draw (and the bridge's): tiled liquid frames at amount / capacity, not turned
         float amount = build.liquids.currentAmount();
         put(liquid, amount > 0.001f ? amount / build.block.liquidCapacity : 0f, 0f, tank, false, false);
         Draw.rect(s.region, build.x, build.y, s.w, s.h);
         return true;
     }
 
+    /** The heads left to the pass above all turrets (headPass): turrets whose drawer could not be taken over (OwnHead). */
     private static void drawHeads(){
         if(heads.isEmpty()) return;
         begin();
-        int drawn = 0;
         for(Building build : heads){
-            if(!(build instanceof Turret.TurretBuild t) || !build.isValid()) continue;
-            Shape[] of = shapes.get(build.block);
-            if(of == null || of[0] == null) continue;
-            Shape s = of[0];
-            // the liquid the game shows there (DrawTurret.liquidDraw, if a turret sets it: a modded one that always
-            // shows its coolant), else the one it holds now
-            Liquid liquid = ((Turret)build.block).drawer instanceof DrawTurret d && d.liquidDraw != null ? d.liquidDraw : build.liquids.current();
-            float fill = Mathf.clamp(build.liquids.get(liquid) / Math.max(build.block.liquidCapacity, 0.0001f));
-            // DrawTurret.drawTurret: at the head's place (pushed back by its recoil), turned by drawrot()
-            float x = t.x + t.recoilOffset.x, y = t.y + t.recoilOffset.y;
-            float[] m = slosh(t);
-            // each head has a slop of its own: sent to the shader on its own
-            Draw.flush();
-            centerX = x;
-            centerY = y;
-            sloshX = m[0];
-            sloshY = m[1];
-            ripple = m[6];
-            put(liquid, fill, t.drawrot(), turret, false, false);
-            Draw.rect(s.region, x, y, s.w, s.h, t.drawrot());
-            Draw.flush();
-            drawn++;
+            if(build instanceof Turret.TurretBuild t && build.isValid()) head(t);
         }
-        centerX = centerY = sloshX = sloshY = ripple = 0f;
         end();
-        drawnHeads = drawn;
+    }
+
+    /** One head's window (between begin and end). */
+    private static void head(Turret.TurretBuild t){
+        Shape[] of = shapes.get(t.block);
+        if(of == null || of[0] == null) return;
+        Shape s = of[0];
+        // the liquid the game shows there (DrawTurret.liquidDraw, if a turret sets it: a modded one that always
+        // shows its coolant), else the one it holds now
+        Liquid liquid = ((Turret)t.block).drawer instanceof DrawTurret d && d.liquidDraw != null ? d.liquidDraw : t.liquids.current();
+        float fill = Mathf.clamp(t.liquids.get(liquid) / Math.max(t.block.liquidCapacity, 0.0001f));
+        // DrawTurret.drawTurret: at the head's place (pushed back by its recoil), turned by drawrot()
+        float x = t.x + t.recoilOffset.x, y = t.y + t.recoilOffset.y;
+        float[] m = slosh(t);
+        // each head has a slop of its own: sent to the shader on its own
+        Draw.flush();
+        centerX = x;
+        centerY = y;
+        sloshX = m[0];
+        sloshY = m[1];
+        ripple = m[6];
+        put(liquid, fill, t.drawrot(), turret, false, false);
+        Draw.rect(s.region, x, y, s.w, s.h, t.drawrot());
+        Draw.flush();
+        centerX = centerY = sloshX = sloshY = ripple = 0f;
+        drawnHeads++;
+    }
+
+    /**
+     * A turret's drawer that draws the head's window right after the head, in the head's own place among the turrets
+     * (Layer.turret, in the order the game draws them). Drawn in one pass over all turrets, a head's window lay over a
+     * neighbour whose head or barrel reaches over it. Everything else as the game's DrawTurret (its fields copied in).
+     */
+    static class OwnHead extends DrawTurret{
+        /**
+         * The head, its liquid and its strokes (DrawTurret.drawTurret), then its window - before the parts (barrels,
+         * plates: DrawTurret.draw draws them after this), which lie over the liquid as the game has them.
+         */
+        @Override
+        public void drawTurret(Turret block, Turret.TurretBuild t){
+            super.drawTurret(block, t);
+            if(drawsHeads()){
+                Draw.draw(turretLayer, () -> {
+                    begin();
+                    try{
+                        head(t);
+                    }finally{
+                        end();
+                    }
+                });
+            }
+        }
+    }
+
+    private static boolean drawsHeads(){
+        return built && shader != null && on() && ShaderMod.inWorld() && !Vars.renderer.pixelate;
+    }
+
+    /** The turrets that got a window: their drawer swapped for an OwnHead with the same fields (a plain DrawTurret only). */
+    private static void takeHeads(){
+        for(Block block : shapes.keys()){
+            if(!(block instanceof Turret t) || t.drawer == null || t.drawer.getClass() != DrawTurret.class) continue;
+            try{
+                OwnHead own = new OwnHead();
+                for(Class<?> c = DrawTurret.class; c != null && c != Object.class; c = c.getSuperclass()){
+                    for(java.lang.reflect.Field f : c.getDeclaredFields()){
+                        if(java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                        f.setAccessible(true);
+                        f.set(own, f.get(t.drawer));
+                    }
+                }
+                t.drawer = own;
+            }catch(Throwable e){
+                // (left as it was: its window then comes in the pass above all turrets)
+                Log.err("[mshaders] turret " + t.name + ": window drawn over all turrets", e);
+            }
+        }
     }
 
     /**
@@ -321,6 +381,7 @@ public class Glass{
                 try{
                     if(block instanceof Conduit c) conduit(c, buffer, pixels);
                     else if(block instanceof LiquidRouter r) router(r, buffer, pixels);
+                    else if(block instanceof mindustry.world.blocks.distribution.DirectionLiquidBridge b) bridge(b, buffer, pixels);
                     else if(block instanceof Turret t && t.drawer instanceof DrawTurret d) turret(t, d, buffer, pixels);
                 }catch(Throwable e){
                     Log.err("[mshaders] glass of " + block.name + " left out", e);
@@ -347,7 +408,8 @@ public class Glass{
                     setUniformf("u_slosh", sloshX, sloshY, ripple);
                 }
             };
-            Log.info("[mshaders] glass windows: @ block(s)", shapes.size);
+            Log.info("[mshaders] glass windows: @ block(s): @", shapes.size, shapes.keys().toSeq().map(b -> b.name).toString(", "));
+            takeHeads();
         }catch(Throwable e){
             Log.err("[mshaders] liquid behind glass stays as the game draws it", e);
             failed = true;
@@ -429,12 +491,68 @@ public class Glass{
     }
 
     /**
+     * A direction bridge for liquids (the reinforced bridge conduit, DirectionLiquidBridge): drawn as a liquid router
+     * is (bottom, the liquid less its padding, the frame over it), with its arrow turned by its rotation on top. The
+     * arrow stays (it says which way the bridge goes, as a conduit's arrows): left out of the window, one window for
+     * each way the bridge can face.
+     */
+    private static void bridge(mindustry.world.blocks.distribution.DirectionLiquidBridge b, FrameBuffer buffer, ByteBuffer pixels){
+        TextureRegion top = b.region, bottom = b.bottomRegion, arrow = b.dirRegion;
+        if(top == null || !top.found() || bottom == null || !bottom.found()) return;
+        int w = wide(top), h = tall(top);
+        float[] over = read(top, w, h, buffer, pixels), under = read(bottom, w, h, buffer, pixels);
+        if(over == null || under == null) return;
+        // (read in the middle of the block's own size, as the bottom is: the arrow's sprite is smaller than the block)
+        float[] dir = arrow != null && arrow.found() && w == h ? read(arrow, w, h, buffer, pixels) : null;
+        float pad = b.liquidPadding * 4f;
+        float[] open = new float[w * h];
+        for(int y = 0; y < h; y++){
+            for(int x = 0; x < w; x++){
+                int i = y * w + x;
+                boolean inside = x + 0.5f >= pad && x + 0.5f <= w - pad && y + 0.5f >= pad && y + 0.5f <= h - pad;
+                open[i] = inside ? under[i * 4 + 3] * (1f - over[i * 4 + 3]) : 0f;
+            }
+        }
+        boolean[] marked = strokes(open, over, under, w, h);
+        Shape[] of = new Shape[4];
+        boolean any = false;
+        for(int rot = 0; rot < 4; rot++){
+            float[] seen = open.clone();
+            boolean[] cover = marked == null ? null : marked.clone();
+            if(dir != null){
+                for(int y = 0; y < h; y++){
+                    for(int x = 0; x < w; x++){
+                        // the arrow turned rot * 90 degrees anticlockwise (Draw.rect, as the game turns it): the pixel
+                        // of the unturned arrow that lands here (rows from the bottom up)
+                        int sx = x, sy = y;
+                        for(int k = 0; k < rot; k++){
+                            int nx = sy, ny = w - 1 - sx;
+                            sx = nx;
+                            sy = ny;
+                        }
+                        float a = dir[(sy * w + sx) * 4 + 3];
+                        int i = y * w + x;
+                        seen[i] *= 1f - a;
+                        if(cover != null && a > 0.3f) cover[i] = false;
+                    }
+                }
+            }
+            // (the shape of the window as such - its rim, its middle - with the arrow counted in, as a conduit's)
+            of[rot] = shape(seen, open, w, h, false, cover);
+            any |= of[rot] != null;
+        }
+        if(any) shapes.put(b, of);
+    }
+
+    /**
      * A turret whose head shows its liquid (DrawTurret.liquid: wave, tsunami): the liquid's own sprite is the window.
      * The white strokes the game lays over it (its "-top" sprite) are drawn over by this, and the moving highlight
-     * takes their place. Not for turrets put together from parts (they are drawn over the liquid).
+     * takes their place. A turret put together from parts too, if its drawer is the game's own (taken over by OwnHead:
+     * the window goes in before the parts, which lie over it); with another drawer the window could only come over
+     * all of them - left out.
      */
     private static void turret(Turret t, DrawTurret d, FrameBuffer buffer, ByteBuffer pixels){
-        if(d.liquid == null || !d.liquid.found() || d.parts.size > 0) return;
+        if(d.liquid == null || !d.liquid.found() || (d.parts.size > 0 && d.getClass() != DrawTurret.class)) return;
         int w = wide(d.liquid), h = tall(d.liquid);
         float[] liquid = read(d.liquid, w, h, buffer, pixels);
         if(liquid == null) return;
