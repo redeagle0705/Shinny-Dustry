@@ -848,6 +848,12 @@ void main(){    vec2 uv = v_texCoords;
             vec3 a3 = texture2D(u_added, uv + vec2(0.0, step3.y)).rgb, a4 = texture2D(u_added, uv - vec2(0.0, step3.y)).rgb;
             float around = (max(a1.r, max(a1.g, a1.b)) + max(a2.r, max(a2.g, a2.b)) + max(a3.r, max(a3.g, a3.b)) + max(a4.r, max(a4.g, a4.b))) * 0.25;
             float sharp = smoothstep(0.03, 0.10, m - around);
+            // (a wide beam - a sublimate's flame - is as bright across a tile as at this pixel: not sharp, and its white
+            // middle has no colour of its own, so it was taken for bloom and darkened to moonlight, the ground showing
+            // through it - the maker: "the shadow seems to cover the laser". The bloom adds only a little; what adds
+            // this much is light, sharp or not)
+            float much = smoothstep(0.25, 0.45, m);
+            sharp = max(sharp, much);
             float lit = smoothstep(0.04, 0.20, m) * max(smoothstep(0.10, 0.35, m - n), smoothstep(0.70, 0.90, top) * sharp);
             // (never below nothing: the contrast above can leave the darkest channels a little under 0)
             shine = min(added * lit, max(color, vec3(0.0)));

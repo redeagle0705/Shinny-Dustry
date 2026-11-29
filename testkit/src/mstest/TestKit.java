@@ -112,6 +112,15 @@ public class TestKit extends Mod{
     mindustry.gen.Unit lastUnit;
     boolean laser;
     mindustry.gen.Bullet laserShot;
+    /** flame=true: the first liquid turret's continuous shot (a sublimate's flame, after turrets=sublimate) held from it, the way its head points. */
+    boolean flame;
+    int flameAmmo;
+    /** fire=N: liquid turrets fed ammo N and firing on their own (-1 = no); where they aim (from their head at the start). */
+    int fire = -1;
+    float fireAim = Float.NaN, fireFrom;
+    boolean fireReported;
+    float flameSpin;
+    mindustry.gen.Bullet flameShot;
     /** Where the unit spawned last is held every frame (world units); null = it is left to itself. */
     float[] pinAt;
     /** crowd=a+b: units held in a row just below the first test lamp, and where each is held. */
@@ -666,6 +675,21 @@ public class TestKit extends Mod{
                 case "band" -> bandShot = Boolean.parseBoolean(v);
                 case "beam" -> beam = Boolean.parseBoolean(v);
                 case "laser" -> laser = Boolean.parseBoolean(v);
+                case "flamespin" -> flameSpin = Float.parseFloat(v);
+                case "fire" -> {
+                    // fire=N[@ANGLE]: ammo N (-2 = whatever liquid it holds now), aimed at that angle (else where its head points)
+                    String[] a = v.split("@");
+                    fire = a[0].equals("false") ? -1 : a[0].equals("true") ? 0 : Integer.parseInt(a[0]);
+                    fireAim = a.length > 1 ? Float.parseFloat(a[1]) : Float.NaN;
+                    fireFrom = Time.time;
+                    fireReported = false;
+                }
+                case "flame" -> {
+                    // flame=true, or flame=N: that ammo of the turret (0 = its first)
+                    flame = !v.equals("false");
+                    flameAmmo = v.equals("true") || v.equals("false") ? 0 : Integer.parseInt(v);
+                    flameShot = null;
+                }
                 case "flash" -> flash = Boolean.parseBoolean(v);
                 case "boom" -> {
                     // boom=true: the explosion of a thorium reactor (the effect alone, nothing is destroyed), four tiles right of the first test lamp
@@ -836,6 +860,21 @@ public class TestKit extends Mod{
                     StringBuilder ws = new StringBuilder();
                     for(var w : mindustry.gen.Groups.weather) ws.append(w.weather.name).append(" ").append(w.intensity).append("/").append(w.opacity).append("; ");
                     line("  loaded " + a[0] + " weather: " + ws + " rules weather " + Vars.state.rules.weather.size);
+                }
+                case "camblock" -> {
+                    // camblock=NAME[@N]: the camera held on the N-th building of that block (0 = first), and where each is
+                    String[] a = v.split("@");
+                    int want = a.length > 1 ? Integer.parseInt(a[1]) : 0, seen = 0;
+                    for(var b : mindustry.gen.Groups.build){
+                        if(!b.block.name.equals(a[0])) continue;
+                        line("  " + a[0] + " #" + seen + " at tile " + b.tileX() + "," + b.tileY() + " rotation " + b.rotation);
+                        if(seen++ == want){
+                            camX = b.x;
+                            camY = b.y;
+                            camSet = true;
+                        }
+                    }
+                    if(seen == 0) line("  no " + a[0] + " in this map");
                 }
                 case "resave" -> {
                     // resave=IN@OUT: a campaign save (copied into the test profile) written again with no sector, for a
@@ -2493,6 +2532,54 @@ public class TestKit extends Mod{
                 laserShot = UnitTypes.vela.weapons.first().bullet.create(Vars.player.unit(), Vars.player.team(), camX - 70f, camY - 30f, 25f);
             }
             if(laserShot != null && laserShot.time > 40f) laserShot.time = 40f;
+        }
+        if(fire != -1){
+            // fire=N: every liquid turret is given its ammo liquid N (kept full) and fires on its own, by logic, at a
+            // point the way its head was set (aim=) - a real continuous burst, as in a game
+            Vars.state.rules.teams.get(Vars.player.team()).cheat = true;
+            for(var b : mindustry.gen.Groups.build){
+                if(!(b instanceof mindustry.world.blocks.defense.turrets.ContinuousLiquidTurret.ContinuousLiquidTurretBuild t) || !(b.block instanceof mindustry.world.blocks.defense.turrets.ContinuousLiquidTurret lt) || lt.ammoTypes.size == 0) continue;
+                var keys = lt.ammoTypes.keys().toSeq();
+                var liquid = fire == -2 ? t.liquids.current() : keys.get(Math.min(fire, keys.size - 1));
+                if(fire != -2 && t.liquids.current() != liquid) t.liquids.clear();
+                if(liquid != null) t.liquids.add(liquid, lt.liquidCapacity - t.liquids.get(liquid));
+                if(Float.isNaN(fireAim)) fireAim = t.rotation;
+                // (a save made while the player sat in the turret: the player is taken out, or it fires only when the player does)
+                if(t.isControlled() && Vars.player.unit() == t.unit){
+                    Vars.player.clearUnit();
+                    line("  fire: the player was in " + b.block.name + " - taken out");
+                }
+                t.logicControlTime = 999f;
+                t.logicShooting = true;
+                // (flamespin=S: the aim swings to and fro, as a player's mouse moves it)
+                float aimNow = fireAim + (flameSpin != 0f ? 25f * Mathf.sin(Time.time * 0.06f * flameSpin) : 0f);
+                t.targetPos.set(t.x + Angles.trnsx(aimNow, lt.range * 0.8f), t.y + Angles.trnsy(aimNow, lt.range * 0.8f));
+                if(!fireReported && Time.time > fireFrom + 60f){
+                    fireReported = true;
+                    line("  fire: " + b.block.name + " team " + t.team + " (player " + Vars.player.team() + ") liquid " + (liquid == null ? "none" : liquid.name) + " " + t.liquids.get(liquid)
+                        + " ammo " + t.hasAmmo() + " shooting " + t.isShooting() + " efficiency " + t.efficiency + " enabled " + t.enabled + " rotation " + t.rotation + " bullets " + t.bullets.size + " paused " + Vars.state.isPaused());
+                }
+            }
+        }
+        if(flame){
+            if(flameShot == null || !flameShot.isAdded()){
+                for(var b : mindustry.gen.Groups.build){
+                    if(b instanceof mindustry.world.blocks.defense.turrets.ContinuousLiquidTurret.ContinuousLiquidTurretBuild t && b.block instanceof mindustry.world.blocks.defense.turrets.ContinuousLiquidTurret lt && lt.ammoTypes.size > 0){
+                        var types = lt.ammoTypes.values().toSeq();
+                        var type = types.get(Math.min(flameAmmo, types.size - 1));
+                        flameShot = type.create(t, t.team, t.x + Angles.trnsx(t.rotation, lt.shootY), t.y + Angles.trnsy(t.rotation, lt.shootY), t.rotation);
+                        break;
+                    }
+                }
+            }
+            if(flameShot != null && flameShot.time > 30f) flameShot.time = 30f;
+            // flamespin=S: the turret and its flame swing to and fro (S times the usual pace)
+            if(flameShot != null && flameSpin != 0f && flameShot.owner instanceof mindustry.world.blocks.defense.turrets.Turret.TurretBuild ft){
+                float rot = 225f + 35f * Mathf.sin(Time.time * 0.05f * flameSpin);
+                ft.rotation = rot;
+                flameShot.rotation(rot);
+                flameShot.set(ft.x + Angles.trnsx(rot, ((mindustry.world.blocks.defense.turrets.Turret)ft.block).shootY), ft.y + Angles.trnsy(rot, ((mindustry.world.blocks.defense.turrets.Turret)ft.block).shootY));
+            }
         }
         if(heldShot >= 0f && crowd.size > 0 && lampPos != null && crowd.first().type.weapons.size > 0){
             // heldshot=F: what a shot of that unit lights on its way, next to the test buildings and away from the unit's own glow

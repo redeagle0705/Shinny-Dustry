@@ -488,6 +488,9 @@ public class ShaderMod extends Mod{
     }
 
     static float percent(String key, int def){
-        return Core.settings.getInt(key, def) / 100f;
+        // (a value of another kind under that key - a switch where a slider is now, or put there by hand - is read as
+        // the default, not a crash: Settings.getInt casts what is stored)
+        Object v = Core.settings.get(key, null);
+        return (v instanceof Number n ? n.intValue() : def) / 100f;
     }
 }
