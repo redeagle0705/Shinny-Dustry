@@ -72,7 +72,9 @@ public class Daytime{
                     rising = lightAt(sector, rotation + 1f) > light;
                     e = light * 2f - 1f;
                 }
-            }else if(Core.settings.getBool(ShaderMod.dayOwn, false)){
+            }else if(Core.settings.getBool(ShaderMod.dayOwn, false) && !Vars.state.rules.lighting){
+                // (not on a map with the lighting rule: it is dark by its own rule already, and the mod's night laid
+                // over that darkness - "on a lighting map, when night comes it looks odd; better no day and night here")
                 float minutes = Math.max(Core.settings.getInt(ShaderMod.dayMinutes, 12), 1);
                 double phase = (Vars.state.tick / (minutes * 3600.0) + 0.3) % 1.0;
                 e = -(float)Math.cos(phase * Math.PI * 2.0);
@@ -137,6 +139,12 @@ public class Daytime{
         return Mathf.lerp(0.2f, 1f, Mathf.clamp((elevation + 0.08f) / 0.33f));
     }
 
+    /** How much night it is for the last step of the frame (u_night.x): 0 by day. */
+    static float night(){
+        float k = ShaderMod.percent(ShaderMod.dayTint, 100);
+        return active() && k > 0f ? Mathf.clamp(-elevation / 0.3f) * Math.min(k, 1.5f) : 0f;
+    }
+
     /** For the last step of the frame: u_sky = a colour the picture is multiplied by, and how much of it. */
     static void apply(Shader s){
         float r = 1f, g = 1f, b = 1f, a = 0f, night = 0f, level = 1f;
@@ -153,7 +161,7 @@ public class Daytime{
             // moonlight"): the shader takes the colour out of what is dark (the eye sees little colour by
             // moonlight), cools it, darkens it - and leaves the light of lamps and lit buildings as it is, warm, so
             // they stand out of the night. (On the campaign the game's darkness is there already: less of it.)
-            night = Mathf.clamp(-e / 0.3f) * Math.min(k, 1.5f);
+            night = night();
             level = own ? 0.40f : 0.92f;
         }
         if(s.hasUniform("u_sky")) s.setUniformf("u_sky", r, g, b, a);

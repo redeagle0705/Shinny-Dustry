@@ -93,13 +93,17 @@ import mindustry.world.draw.*;
  *                     carries that weapon. The game draws one sprite for both sides, flipped on one of them;
  *   <unit>-leg, <unit>-base   for a unit that walks on two legs: the leg (one sprite, flipped for the other side) and
  *                     the hip the body sits on;
- *   <unit>-treads     for a tank: its treads.
+ *   <unit>-treads     for a tank: its treads;
+ *   <unit>-leg, -leg-base, -foot, -joint, -joint-base, -base   for a unit on many legs: the upper part of a leg (hip to
+ *                     knee) and the lower (knee to foot; -leg serves for both when the game has no -leg-base) - each
+ *                     drawn pointing right and stretched along its length, mirrored across it for the legs of one side -
+ *                     the foot, the knee, where a leg meets the body, and the base the body sits on.
  * The cell in the team's colour needs none: it lies on the body and takes the body's shading. A weapon without a map
  * of its own does NOT take the body's shading: it is a thing of its own lying on the body, so its shape is cut out of
  * the body's map and it keeps the look the game gives it. Units move about on
  * several layers, later than the buildings, so their maps go into a picture of their own, once per layer the game
- * draws such units on ({@link #collectUnits}, {@link #drawUnits}). Not done yet: the legs of the many-legged units,
- * units made of segments, and a unit carried as a payload.
+ * draws such units on ({@link #collectUnits}, {@link #drawUnits}). Not done yet: units made of segments, and a unit
+ * carried as a payload.
  */
 public class Surfaces{
     /** The layers of a block other than a conveyor, in drawing order; a missing layer is null. */
@@ -160,6 +164,8 @@ public class Surfaces{
     /** The pictures of one kind of unit: for each of its sprites [byNormal] and [byHeight], or null without any. */
     private static class UnitLook{
         TextureRegion[] body, leg, hip, treads;
+        /** Units on many legs (UnitType.drawLegs): the foot, the lower part of a leg, the knee, where a leg meets the body. */
+        TextureRegion[] foot, legBase, joint, jointBase;
         /** One per weapon of the unit type, in the order of the unit's mounts. */
         TextureRegion[][] weapons;
         /** How glossy the unit is as a whole (Gloss.of). */
@@ -652,19 +658,27 @@ public class Surfaces{
         return index;
     }
 
-    /** The sprites of a unit that can have a picture: body, leg and hip (two-legged units), treads (tanks), then one per weapon. */
+    /**
+     * The sprites of a unit that can have a picture: body, leg and hip (two-legged units; the leg is also the upper part
+     * of a leg of a unit on many legs, the hip its base), treads (tanks), foot, lower leg, knee and the knee where a leg
+     * meets the body (units on many legs), then one per weapon.
+     */
     private static String[] unitSprites(UnitType type){
         String[] names = new String[unitWeapons + type.weapons.size];
         names[0] = type.name;
         names[1] = type.name + "-leg";
         names[2] = type.name + "-base";
         names[3] = type.name + "-treads";
+        names[4] = type.name + "-foot";
+        names[5] = type.name + "-leg-base";
+        names[6] = type.name + "-joint";
+        names[7] = type.name + "-joint-base";
         for(int i = 0; i < type.weapons.size; i++) names[unitWeapons + i] = type.weapons.get(i).name;
         return names;
     }
 
     /** Where the weapons begin among the sprites of a unit (unitSprites). */
-    private static final int unitWeapons = 4;
+    private static final int unitWeapons = 8;
 
     private void load(){
         shelves.clear();
@@ -716,37 +730,38 @@ public class Surfaces{
         }
         if(maps.isEmpty()) return;
 
-        // All maps side by side in one texture. Each has a rim one pixel wide around it that repeats its outermost
-        // pixels: read between pixels at the very edge of a sprite, the texture then gives the edge pixel itself
-        // instead of half of it (which showed as dots along the line where two conveyor tiles meet).
-        int width = 0, height = 0, rim = 1;
+        // All maps in one texture, in rows (Shelf: one row grew wider than a graphics chip takes as more were drawn).
+        // Each has a rim one pixel wide around it that repeats its outermost pixels: read between pixels at the very
+        // edge of a sprite, the texture then gives the edge pixel itself instead of half of it (which showed as dots
+        // along the line where two conveyor tiles meet).
+        int rim = 1;
+        IntSeq boxW = new IntSeq(), boxH = new IntSeq();
         for(Pixmap map : maps){
-            width += map.width + rim * 2;
-            height = Math.max(height, map.height + rim * 2);
+            boxW.add(map.width + rim * 2);
+            boxH.add(map.height + rim * 2);
         }
-        Pixmap all = new Pixmap(width, height);
+        Shelf shelf = new Shelf(boxW, boxH, Shelf.limit());
+        Pixmap all = new Pixmap(shelf.width, shelf.height);
         TextureRegion[] regions = new TextureRegion[maps.size];
-        int[] at = new int[maps.size];
-        int x = 0;
         for(int i = 0; i < maps.size; i++){
             Pixmap map = maps.get(i);
-            at[i] = x + rim;
+            int x = shelf.x[i], y = shelf.y[i];
             for(int px = -rim; px < map.width + rim; px++){
                 for(int py = -rim; py < map.height + rim; py++){
                     // Colour is kept only where the map is opaque (colour times alpha): when the texture is read
                     // between pixels, a transparent neighbour then adds nothing, and dividing by the alpha that
                     // comes out gives the direction of the opaque pixels alone (mshaders-normals.frag).
                     int c = map.get(Mathf.clamp(px, 0, map.width - 1), Mathf.clamp(py, 0, map.height - 1));
-                    all.set(x + rim + px, rim + py, (c & 0xff) >= 128 ? (c | 0xff) : 0);
+                    all.set(x + rim + px, y + rim + py, (c & 0xff) >= 128 ? (c | 0xff) : 0);
                 }
             }
-            x += map.width + rim * 2;
         }
         atlas = new Texture(all);
         applyFilter();
         all.dispose();
+        Log.info("[mshaders] @ map(s) in a texture of @x@ (rows up to @ wide)", maps.size, shelf.width, shelf.height, Shelf.limit());
         for(int i = 0; i < maps.size; i++){
-            regions[i] = new TextureRegion(atlas, at[i], rim, maps.get(i).width, maps.get(i).height);
+            regions[i] = new TextureRegion(atlas, shelf.x[i] + rim, shelf.y[i] + rim, maps.get(i).width, maps.get(i).height);
             maps.get(i).dispose();
         }
         for(int i = 0; i < owners.size; i++){
@@ -766,13 +781,18 @@ public class Surfaces{
                 return made;
             });
             int slot = unitSlots.get(i);
-            TextureRegion[] of = slot == 0 ? look.body : slot == 1 ? look.leg : slot == 2 ? look.hip : slot == 3 ? look.treads : look.weapons[slot - unitWeapons];
+            TextureRegion[] of = slot == 0 ? look.body : slot == 1 ? look.leg : slot == 2 ? look.hip : slot == 3 ? look.treads : slot == 4 ? look.foot
+                : slot == 5 ? look.legBase : slot == 6 ? look.joint : slot == 7 ? look.jointBase : look.weapons[slot - unitWeapons];
             if(of == null){
                 of = new TextureRegion[2];
                 if(slot == 0) look.body = of;
                 else if(slot == 1) look.leg = of;
                 else if(slot == 2) look.hip = of;
                 else if(slot == 3) look.treads = of;
+                else if(slot == 4) look.foot = of;
+                else if(slot == 5) look.legBase = of;
+                else if(slot == 6) look.joint = of;
+                else if(slot == 7) look.jointBase = of;
                 else look.weapons[slot - unitWeapons] = of;
             }
             of[unitKinds.get(i)] = regions[unitWhich.get(i)];
@@ -811,7 +831,7 @@ public class Surfaces{
         return Mathf.round(layer * 10f) / 10f;
     }
 
-    private static final java.util.Comparator<Unit> byLayer = (a, b) -> Float.compare(layerOf(a), layerOf(b));
+    private final java.util.Comparator<Unit> byLayer = (a, b) -> Float.compare(zOf(a), zOf(b));
 
     /**
      * Finds the units in view that have a map. To be called once a frame, before the frame is played back.
@@ -821,10 +841,13 @@ public class Surfaces{
         units.clear();
         unitLayers.clear();
         if(looks.isEmpty() || Vars.player == null) return unitLayers;
-        Rect view = Core.camera.bounds(Tmp.r1);
+        // (a rectangle of its own: Tmp.r1 is anybody's, and the checks below may use it)
+        Rect view = Core.camera.bounds(viewRect);
         for(Unit unit : Groups.unit){
             if(!looks.containsKey(unit.type)) continue;
             float reach = Math.max(unit.hitSize * 2f, 16f) + 8f;
+            // (legs reach well beyond the body: a toxopid's feet are some ten tiles out)
+            if(unit instanceof Legsc) reach = Math.max(reach, unit.type.legLength * 1.5f + 16f);
             if(unit.x + reach < view.x || unit.x - reach > view.x + view.width || unit.y + reach < view.y || unit.y - reach > view.y + view.height) continue;
             // nothing the fog of war hides (UnitType.draw); units made of segments are drawn piece by piece - not yet
             if(!unit.isValid() || unit.inFogTo(Vars.player.team()) || unit instanceof Crawlc || unit instanceof Segmentc) continue;
@@ -832,9 +855,270 @@ public class Surfaces{
             float pass = passOf(layerOf(unit));
             if(!unitLayers.contains(pass)) unitLayers.add(pass);
         }
+        // units carried as payload (the maker: "units carried as payload first"): not in the unit group, drawn by what
+        // carries them at its own layer - a flying carrier just under itself, a payload conveyor or router at blockOver
+        // (UnitPayload.draw: the whole unit, full size, through UnitType.draw; no legs, no shadow)
+        carried.clear();
+        for(Unit carrier : Groups.unit){
+            if(!(carrier instanceof Payloadc pc) || !pc.hasPayload() || !carrier.isValid() || carrier.inFogTo(Vars.player.team())) continue;
+            if(!(pc.payloads().first() instanceof mindustry.world.blocks.payloads.UnitPayload up)) continue;
+            // UnitType.draw: the payload at min(z - 0.01, 99) - 0.02 of the carrier's own layer
+            addCarried(up.unit, Math.min(layerOf(carrier) - 0.01f, 99f) - 0.02f, view);
+        }
+        // those on blocks are drawn again over the blocks' own shading (redrawCarried): their pass follows that
+        for(var up : onBlocks) addCarried(up.unit, liftedLayer, view);
+        // (and those held by factories: their maps are emptied again over the block holding them, clearHeld)
+        for(var up : held) addCarried(up.unit, liftedLayer, view);
         // where two units overlap, the one on the higher layer is on top - here as in the game
         if(units.size > 1) units.sort(byLayer);
         return unitLayers;
+    }
+
+    /** Units carried as payload this frame, and the layer each is drawn at (that of what carries it). */
+    private final ObjectFloatMap<Unit> carried = new ObjectFloatMap<>();
+    private final Rect viewRect = new Rect();
+    /** Payload conveyors, routers and mass drivers in view (looked for every ten frames). */
+    private final Seq<Building> payloadBlocks = new Seq<>();
+    private long payloadLook = -100;
+
+    private void addCarried(Unit unit, float z, Rect view){
+        if(unit == null || unit.type == null || !looks.containsKey(unit.type) || units.contains(unit, true)) return;
+        float reach = Math.max(unit.hitSize * 2f, 16f) + 8f;
+        if(unit.x + reach < view.x || unit.x - reach > view.x + view.width || unit.y + reach < view.y || unit.y - reach > view.y + view.height) return;
+        if(unit instanceof Crawlc || unit instanceof Segmentc) return;
+        carried.put(unit, z);
+        units.add(unit);
+        float pass = passOf(z);
+        if(!unitLayers.contains(pass)) unitLayers.add(pass);
+    }
+
+    /** The units on payload conveyors, routers and mass drivers in view this frame. */
+    private final Seq<mindustry.world.blocks.payloads.UnitPayload> onBlocks = new Seq<>();
+    /**
+     * Where those are drawn again: just after the blocks' own shading (normal maps at Layer.turret - 1, the shadows and
+     * ambient occlusion on the blocks' tops at turret - 0.85, the snow on them at turret - 0.9), before the turrets' heads.
+     */
+    static final float liftedLayer = Layer.turret - 0.8f;
+
+    /**
+     * The units carried on blocks, drawn once more over the blocks' shading. The game draws them at blockOver (35), and
+     * everything the mod lays over the blocks later - their normal-map shading, the shade and ambient occlusion on their
+     * tops - was laid over the unit too ("the unit on the payload conveyor gets covered by the normal maps and the
+     * ambient occlusion"). Drawn again, the same way and with nothing between 35 and here that belongs over them, the unit
+     * is whole on top; its own shading (collectUnits) follows. To be called once a frame while the frame is queued.
+     */
+    public void redrawCarried(boolean covered){
+        onBlocks.clear();
+        // (nothing laid over the blocks this frame: nothing to draw them again over)
+        if(!covered || Vars.player == null || !Vars.state.isGame() && !Vars.state.isMenu()) return;
+        Rect view = Core.camera.bounds(liftRect);
+        float cx = view.x + view.width / 2f, cy = view.y + view.height / 2f, half = Mathf.dst(view.width, view.height) / 2f;
+        // looked for again every ten frames, or at once when the view has moved out of the circle last looked in
+        if(Core.graphics.getFrameId() - payloadLook >= 10 || Mathf.dst(cx, cy, lookX, lookY) + half + 24f > lookR){
+            payloadLook = Core.graphics.getFrameId();
+            lookX = cx;
+            lookY = cy;
+            lookR = half + 96f;
+            payloadBlocks.clear();
+            for(var data : Vars.state.teams.present){
+                Vars.indexer.eachBlock(data.team, cx, cy, lookR, b -> b instanceof mindustry.world.blocks.payloads.PayloadConveyor.PayloadConveyorBuild
+                    || b instanceof mindustry.world.blocks.payloads.PayloadMassDriver.PayloadDriverBuild
+                    || b instanceof mindustry.world.blocks.units.UnitFactory.UnitFactoryBuild
+                    || b instanceof mindustry.world.blocks.units.Reconstructor.ReconstructorBuild, payloadBlocks::add);
+            }
+        }
+        held.clear();
+        heldBy.clear();
+        for(Building b : payloadBlocks){
+            if(!b.isValid()) continue;
+            // A unit factory or reconstructor holding a unit: a finished one on its way out (stuck there while the front
+            // is blocked - the maker: "when something blocks the front of a unit factory", "with copper walls even their
+            // normal maps show"), or one coming in. The game draws it at 35 too, under the block's frame (35.1); what
+            // hangs out over the next block was covered by that block's shading. Only that part is drawn again.
+            if(b instanceof mindustry.world.blocks.units.UnitBlock.UnitBuild ub && ub.payload != null && ub.payload.unit != null){
+                // (a reconstructor turning it into the next unit draws it its own way, dissolving: left as it is)
+                if(b instanceof mindustry.world.blocks.units.Reconstructor.ReconstructorBuild rb && rb.constructing() && rb.hasArrived()) continue;
+                Unit unit = ub.payload.unit;
+                float dx = unit.x - b.x, dy = unit.y - b.y;
+                // (still in the middle: nothing of it over the next block)
+                if(Math.max(Math.abs(dx), Math.abs(dy)) < 0.5f || unit.type == null || unit.inFogTo(Vars.player.team())) continue;
+                // (over a block that passes payloads on - a factory or reconstructor next in the line, a payload conveyor -
+                // the game has that block's top over it too: left as the game draws it)
+                float edge = b.block.size * Vars.tilesize / 2f + 1f;
+                Building next = Math.abs(dx) >= Math.abs(dy) ? Vars.world.buildWorld(b.x + Math.signum(dx) * edge, unit.y) : Vars.world.buildWorld(unit.x, b.y + Math.signum(dy) * edge);
+                if(next != null && next != b && (next.block.acceptsPayload || next.block.outputsPayload)) continue;
+                held.add(ub.payload);
+                heldBy.add(b);
+                continue;
+            }
+            mindustry.world.blocks.payloads.Payload p = null;
+            if(b instanceof mindustry.world.blocks.payloads.PayloadConveyor.PayloadConveyorBuild pcb){
+                // only while the unit lies wholly on its conveyor: half off it, onto a factory or reconstructor next to it,
+                // it goes under that block's top in the game, and lifted it would lie over it
+                if(pcb.item instanceof mindustry.world.blocks.payloads.UnitPayload up && up.unit != null){
+                    float halfBlock = b.block.size * Vars.tilesize / 2f, r = up.unit.hitSize / 2f;
+                    if(Math.abs(up.unit.x - b.x) + r <= halfBlock && Math.abs(up.unit.y - b.y) + r <= halfBlock) p = up;
+                }
+            }
+            // (the mass driver: only a loaded payload lies over its top in the game - one being taken in or set down lies
+            // under it; and none while a shot is on its way, PayloadDriverBuild.draw)
+            else if(b instanceof mindustry.world.blocks.payloads.PayloadMassDriver.PayloadDriverBuild pd && pd.effectDelayTimer <= 0f && pd.loaded) p = pd.payload;
+            if(p instanceof mindustry.world.blocks.payloads.UnitPayload up && up.unit != null && up.unit.type != null && !up.unit.inFogTo(Vars.player.team())) onBlocks.add(up);
+        }
+        if(onBlocks.isEmpty() && held.isEmpty()) return;
+        float z = Draw.z();
+        Draw.z(liftedLayer);
+        for(var up : onBlocks) drawAgain(up);
+        // the held ones only beyond their block's edge (cut there when the frame is drawn: Draw.draw)
+        if(!held.isEmpty()) Draw.draw(liftedLayer, drawHeld);
+        Draw.z(z);
+    }
+
+    private final Runnable drawHeld = this::drawHeld;
+    /** A batch of the mod's own for the held units: they are drawn while the game's is playing its frame back. */
+    private SpriteBatch heldBatch;
+    private final arc.math.Mat heldProj = new arc.math.Mat();
+
+    /**
+     * The held units drawn again, each cut at the edge of the block holding it. While its frame is played back the game's
+     * batch draws straight away, in the order things come - a unit's parts would lose their order (weapons under the
+     * body drawn over it): so they go through a batch of the mod's own that sorts them, with the same projection,
+     * shader and blending, one unit at a time under its scissor.
+     */
+    private void drawHeld(){
+        Draw.flush();
+        arc.graphics.gl.Shader shader = Draw.getShader();
+        Blending blend = Draw.getBlend();
+        heldProj.set(Draw.proj());
+        Batch outer = Core.batch;
+        if(heldBatch == null) heldBatch = new SpriteBatch(1000);
+        Core.batch = heldBatch;
+        try{
+            Draw.sort(false);
+            Draw.proj(heldProj);
+            if(shader == null) Draw.shader();
+            else Draw.shader(shader);
+            Draw.blend(blend);
+            for(int i = 0; i < held.size; i++) drawOutside(held.get(i), heldBy.get(i));
+        }finally{
+            Draw.sort(false);
+            Draw.shader();
+            Draw.blend(Blending.normal);
+            Core.batch = outer;
+        }
+    }
+
+    /** That unit drawn as its carrier draws it, a second time. */
+    private static void drawAgain(mindustry.world.blocks.payloads.UnitPayload up){
+        // the second time without what the first laid down see-through already (the soft shadow round it: twice, it
+        // was twice as dark), and without counting down its warning sign a second time in the frame
+        var type = up.unit.type;
+        boolean soft = type.drawSoftShadow;
+        float overlay = up.overlayTime;
+        type.drawSoftShadow = false;
+        up.overlayTime = 0f;
+        try{
+            up.draw();
+        }finally{
+            type.drawSoftShadow = soft;
+            up.overlayTime = overlay;
+        }
+    }
+
+    /** Units held by unit factories and reconstructors this frame, and those blocks (the same order). */
+    private final Seq<mindustry.world.blocks.payloads.UnitPayload> held = new Seq<>();
+    private final Seq<Building> heldBy = new Seq<>();
+    private final java.nio.IntBuffer glBox = arc.util.Buffers.newIntBuffer(16);
+    private final Rect outside = new Rect();
+
+    /**
+     * What lies beyond the side of the block the unit has moved to (world units): the next block over, as far as the unit
+     * can reach. The unit moves straight in or out, along one of the block's axes.
+     */
+    private Rect outside(Unit unit, Building b){
+        float half = b.block.size * Vars.tilesize / 2f, dx = unit.x - b.x, dy = unit.y - b.y;
+        float far = half + Math.max(unit.hitSize, unit.type.fullIcon.width * unit.type.fullIcon.scl()) * 2f + 16f;
+        if(Math.abs(dx) >= Math.abs(dy)) return dx > 0f ? outside.set(b.x + half, b.y - far, far - half, far * 2f) : outside.set(b.x - far, b.y - far, far - half, far * 2f);
+        return dy > 0f ? outside.set(b.x - far, b.y + half, far * 2f, far - half) : outside.set(b.x - far, b.y - far, far * 2f, far - half);
+    }
+
+    /** The held unit drawn again, cut at the edge of the block holding it (a scissor over what is drawn into now). */
+    private void drawOutside(mindustry.world.blocks.payloads.UnitPayload up, Building b){
+        if(up.unit == null || up.unit.type == null || !b.isValid()) return;
+        Draw.flush();
+        Rect r = outside(up.unit, b);
+        // world to the pixels of what is drawn into (the window, or the game's own buffer): the batch's projection, then
+        // the viewport
+        Gl.getIntegerv(Gl.viewport, glBox);
+        int vx = glBox.get(0), vy = glBox.get(1), vw = glBox.get(2), vh = glBox.get(3);
+        arc.math.Mat proj = Draw.proj();
+        Tmp.v1.set(r.x, r.y).mul(proj);
+        Tmp.v2.set(r.x + r.width, r.y + r.height).mul(proj);
+        int x0 = vx + (int)Math.floor((Math.min(Tmp.v1.x, Tmp.v2.x) * 0.5f + 0.5f) * vw), x1 = vx + (int)Math.ceil((Math.max(Tmp.v1.x, Tmp.v2.x) * 0.5f + 0.5f) * vw);
+        int y0 = vy + (int)Math.floor((Math.min(Tmp.v1.y, Tmp.v2.y) * 0.5f + 0.5f) * vh), y1 = vy + (int)Math.ceil((Math.max(Tmp.v1.y, Tmp.v2.y) * 0.5f + 0.5f) * vh);
+        if(x1 <= x0 || y1 <= y0) return;
+        // (a scissor already set - none is, in the game's world drawing - is put back as it was)
+        boolean was = Gl.isEnabled(Gl.scissorTest);
+        int bx = 0, by = 0, bw = 0, bh = 0;
+        if(was){
+            Gl.getIntegerv(Gl.scissorBox, glBox);
+            bx = glBox.get(0);
+            by = glBox.get(1);
+            bw = glBox.get(2);
+            bh = glBox.get(3);
+            x0 = Math.max(x0, bx);
+            y0 = Math.max(y0, by);
+            x1 = Math.min(x1, bx + bw);
+            y1 = Math.min(y1, by + bh);
+            if(x1 <= x0 || y1 <= y0) return;
+        }
+        Gl.enable(Gl.scissorTest);
+        Gl.scissor(x0, y0, x1 - x0, y1 - y0);
+        try{
+            // (sorted: the parts by their own layers, as the game sorts them)
+            Draw.sort(true);
+            Draw.z(liftedLayer);
+            drawAgain(up);
+            Draw.flush();
+            Draw.sort(false);
+        }finally{
+            if(was) Gl.scissor(bx, by, bw, bh);
+            else Gl.disable(Gl.scissorTest);
+        }
+    }
+
+    /**
+     * After the maps of the units of that pass are drawn: the held units' maps emptied again over the blocks holding them
+     * - that part of the unit is under the block's frame, drawn as the game draws it, and keeps the block's shading.
+     * To be called with the picture of the units still bound; leaves the blending and colour as it found them.
+     */
+    public void clearHeld(float pass){
+        if(held.isEmpty() || passOf(liftedLayer) != pass) return;
+        Draw.flush();
+        Blending previous = Draw.getBlend();
+        // (the plain shader: with the maps' one, the empty colour came out as a map of its own - Cutaway does the same)
+        arc.graphics.gl.Shader shader = Draw.getShader();
+        Draw.shader();
+        Draw.blend(Blending.disabled);
+        Draw.color(0f, 0f, 0f, 0f);
+        for(int i = 0; i < held.size; i++){
+            Building b = heldBy.get(i);
+            float size = b.block.size * Vars.tilesize;
+            Fill.rect(b.x, b.y, size, size);
+        }
+        Draw.flush();
+        Draw.color();
+        if(shader == null) Draw.shader();
+        else Draw.shader(shader);
+        Draw.blend(previous);
+    }
+
+    private final Rect liftRect = new Rect();
+    private float lookX, lookY, lookR = -1f;
+
+    /** The layer the unit is drawn on: its own, or that of what carries it. */
+    private float zOf(Unit unit){
+        return carried.containsKey(unit) ? carried.get(unit, 0f) : layerOf(unit);
     }
 
     /** What drawUnits was given: how to switch the batch to cutting shapes out of the picture, and back to laying maps on it. */
@@ -855,12 +1139,16 @@ public class Surfaces{
         applyFilter();
         first = Core.settings.getBool(ShaderMod.normalsHeight, true) ? byHeight : byNormal;
         int drawn = 0;
-        for(Unit unit : units){
-            if(passOf(layerOf(unit)) != pass) continue;
-            UnitLook look = looks.get(unit.type);
-            if(look == null) continue;
-            drawUnit(unit, look);
-            drawn++;
+        // in two rounds, as the game has it: the legs, hips and treads of all the units (a little below their layer), then
+        // all the bodies and weapons - one unit's long legs must not cover another's body
+        for(int round = 0; round < 2; round++){
+            for(Unit unit : units){
+                if(passOf(zOf(unit)) != pass) continue;
+                UnitLook look = looks.get(unit.type);
+                if(look == null) continue;
+                drawUnit(unit, look, round == 0);
+                if(round == 1) drawn++;
+            }
         }
         Draw.color();
         return drawn;
@@ -870,8 +1158,8 @@ public class Surfaces{
         return of == null ? null : of[first] != null ? of[first] : of[1 - first];
     }
 
-    /** One unit's sprites, each placed and turned the way the game draws it (UnitType.draw). */
-    private void drawUnit(Unit unit, UnitLook look){
+    /** One unit's sprites, each placed and turned the way the game draws it (UnitType.draw): what lies under the body (under), or the body and its weapons. */
+    private void drawUnit(Unit unit, UnitLook look, boolean under){
         UnitType type = unit.type;
         shine = look.gloss;
         float x = unit.x, y = unit.y, turn = unit.rotation - 90f;
@@ -881,26 +1169,86 @@ public class Surfaces{
             float e = unit.elevation, base = mech.baseRotation();
             float sin = Mathf.lerp(Mathf.sin(mech.walkExtend(true), 2f / Mathf.PI, 1f), 0f, e);
             float extension = Mathf.lerp(mech.walkExtend(false), 0f, e), boost = e * 2f;
-            TextureRegion leg = pick(look.leg);
+            TextureRegion leg = under ? pick(look.leg) : null;
             if(leg != null){
                 for(int i : Mathf.signs){
                     layer(leg, unit.x + Angles.trnsx(base, extension * i - boost, -boost * i), unit.y + Angles.trnsy(base, extension * i - boost, -boost * i),
                         i, 1f - Math.max(-sin * i, 0f) * 0.5f, 0f, 0f, base - 90f + 35f * i * e);
                 }
             }
-            layer(pick(look.hip), unit.x, unit.y, false, false, base - 90f);
+            if(under) layer(pick(look.hip), unit.x, unit.y, false, false, base - 90f);
             // the body sways on the legs (UnitType.draw moves the unit by this much while it draws the rest)
             float side = Mathf.lerp(Mathf.sin(mech.walkExtend(true), 2f / Mathf.PI, 1f) * type.mechSideSway, 0f, e);
             float front = Mathf.lerp(Mathf.sin(mech.walkExtend(true), 1f / Mathf.PI, 1f) * type.mechFrontSway, 0f, e);
             x += Angles.trnsx(base, 0f, side) + Angles.trnsx(base + 90f, 0f, front);
             y += Angles.trnsy(base, 0f, side) + Angles.trnsy(base + 90f, 0f, front);
         }
-        // UnitType.drawTank(): the treads lie under the body, turned with it
-        if(unit instanceof Tankc) layer(pick(look.treads), unit.x, unit.y, false, false, turn);
+        if(under){
+            // (a unit carried as payload is drawn without its legs: UnitType.draw)
+            if(unit instanceof Legsc legged && !carried.containsKey(unit)) drawLegs(unit, legged, look);
+            // UnitType.drawTank(): the treads lie under the body, turned with it
+            if(unit instanceof Tankc) layer(pick(look.treads), unit.x, unit.y, false, false, turn);
+            return;
+        }
         // weapons the game draws below the body, the body, then the weapons on it
         drawWeapons(unit, look, x, y, true);
         if(type.drawBody) layer(pick(look.body), x, y, false, false, turn);
         drawWeapons(unit, look, x, y, false);
+    }
+
+    private final arc.math.geom.Vec2 hip = new arc.math.geom.Vec2(), back = new arc.math.geom.Vec2();
+
+    /**
+     * UnitType.drawLegs(), the legs of a unit on many legs (the maker: "do the legged units too"), in the game's order:
+     * leg by leg - from both ends of the list in turn - the foot, the upper part (hip to knee), the lower part (knee to
+     * foot; under the upper one if the type says so), the knee; then where each leg meets the body, then the base. The
+     * two parts of a leg are stretched along their length (Lines.line) and those of one side are mirrored across it.
+     */
+    private void drawLegs(Unit unit, Legsc legged, UnitLook look){
+        UnitType type = unit.type;
+        mindustry.entities.Leg[] legs = legged.legs();
+        TextureRegion foot = pick(look.foot), upper = pick(look.leg), joint = pick(look.joint);
+        // (the game's lower part is the upper one's sprite when the type has no "-leg-base" of its own)
+        TextureRegion lower = type.legBaseRegion == type.legRegion || !Core.atlas.has(type.name + "-leg-base") ? upper : pick(look.legBase);
+        float rotation = legged.baseRotation();
+        for(int j = legs.length - 1; j >= 0; j--){
+            int i = j % 2 == 0 ? j / 2 : legs.length - 1 - j / 2;
+            mindustry.entities.Leg leg = legs[i];
+            int flips = Mathf.sign(i >= legs.length / 2f);
+            legged.legOffset(hip, i).add(unit.x, unit.y);
+            back.set(leg.base).sub(leg.joint).inv().setLength(type.legExtension);
+            if(foot != null && type.footRegion.found()) layer(foot, leg.base.x, leg.base.y, false, false, hip.angleTo(leg.base));
+            float scl = type.legRegion.scl();
+            float upperWidth = type.legRegion.height * scl * flips, lowerWidth = type.legBaseRegion.height * scl * flips;
+            if(type.legBaseUnder) segment(lower, leg.joint.x + back.x, leg.joint.y + back.y, leg.base.x, leg.base.y, lowerWidth);
+            segment(upper, hip.x, hip.y, leg.joint.x, leg.joint.y, upperWidth);
+            if(!type.legBaseUnder) segment(lower, leg.joint.x + back.x, leg.joint.y + back.y, leg.base.x, leg.base.y, lowerWidth);
+            if(joint != null && type.jointRegion.found()) layer(joint, leg.joint.x, leg.joint.y, false, false, 0f);
+        }
+        TextureRegion jointBase = pick(look.jointBase);
+        if(jointBase != null && type.baseJointRegion.found()){
+            for(int j = legs.length - 1; j >= 0; j--){
+                int i = j % 2 == 0 ? j / 2 : legs.length - 1 - j / 2;
+                legged.legOffset(hip, i).add(unit.x, unit.y);
+                layer(jointBase, hip.x, hip.y, false, false, rotation);
+            }
+        }
+        if(type.baseRegion.found()) layer(pick(look.hip), unit.x, unit.y, false, false, rotation - 90f);
+    }
+
+    /**
+     * A part of a leg as Lines.line(region, x1, y1, x2, y2, false) draws it: the picture's width stretched from the one
+     * point to the other, its height across (that wide; negative: mirrored across the length). The angle along it rides in
+     * the colour as for any picture, the mirroring as an up-down one; the stretching is left out of the light.
+     */
+    private void segment(TextureRegion map, float x1, float y1, float x2, float y2, float width){
+        if(map == null) return;
+        float len = Mathf.dst(x1, y1, x2, y2);
+        if(len < 0.001f) return;
+        float degrees = Angles.angle(x1, y1, x2, y2);
+        Draw.color(Mathf.cosDeg(degrees) * 0.5f + 0.5f, Mathf.sinDeg(degrees) * 0.5f + 0.5f, width < 0f ? 0.5f : 0f, shine);
+        float hs = width / 2f, nx = (x2 - x1) / len * hs, ny = (y2 - y1) / len * hs;
+        Fill.quad(map, x1 - ny, y1 + nx, x1 + ny, y1 - nx, x2 + ny, y2 - nx, x2 - ny, y2 + nx);
     }
 
     /** Weapon.draw(): each weapon at its place on the unit, turned to where it aims and pushed back by its recoil. */

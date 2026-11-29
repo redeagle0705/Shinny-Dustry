@@ -112,6 +112,17 @@ public class PowerLines{
         }
     }
 
+    /**
+     * The glow of a line on a dark map, as a plain round light: not one of the lights that are walked to past the blocks
+     * (LightTap.addPlain). A big base has hundreds of lines, and as lights of their own they took two thirds of the
+     * places - in a view of the engage save, 1322 lights against 509 on the same map without the lighting rule - and the walk to
+     * each of them for every pixel.
+     */
+    private static void plainLight(float x, float y, float radius, Color color, float opacity){
+        if(Vars.renderer.lights instanceof LightTap tap) tap.addPlain(x, y, radius, color, opacity);
+        else Vars.renderer.lights.add(x, y, radius, color, opacity);
+    }
+
     private static void lines(float k){
         int style = Core.settings.getInt("mshaders-power-style", 2);
         float t = Time.time;
@@ -174,7 +185,7 @@ public class PowerLines{
                         Lines.line(qx, qy, qx - vx * 2f + vy * side * 0.5f, qy - vy * 2f - vx * side * 0.5f);
                     }
                 }
-                if(lit) Vars.renderer.lights.add((x1 + x2) / 2f, (y1 + y2) / 2f, len / 2f + 10f, type.laserColor2, 0.12f * sat * Math.min(k, 2f));
+                if(lit) plainLight((x1 + x2) / 2f, (y1 + y2) / 2f, len / 2f + 10f, type.laserColor2, 0.12f * sat * Math.min(k, 2f));
                 continue;
             }
             if(style == 3){
@@ -195,7 +206,7 @@ public class PowerLines{
                     Lines.line(px, py, qx, qy);
                     Lines.line(qx, qy, qx + vx * 2.5f + vy * side * 0.6f, qy + vy * 2.5f - vx * side * 0.6f);
                 }
-                if(lit) Vars.renderer.lights.add((x1 + x2) / 2f, (y1 + y2) / 2f, len / 2f + 10f, type.laserColor2, 0.12f * sat * Math.min(k, 2f));
+                if(lit) plainLight((x1 + x2) / 2f, (y1 + y2) / 2f, len / 2f + 10f, type.laserColor2, 0.12f * sat * Math.min(k, 2f));
                 continue;
             }
             // (in world units: scaled by the laser's own width, a quarter of a unit, they were too small to see)
@@ -216,7 +227,7 @@ public class PowerLines{
                 Fill.circle(x, y, 0.65f * width);
             }
             if(lit){
-                Vars.renderer.lights.add((x1 + x2) / 2f, (y1 + y2) / 2f, len / 2f + 10f, type.laserColor2, 0.12f * sat * Math.min(k, 2f));
+                plainLight((x1 + x2) / 2f, (y1 + y2) / 2f, len / 2f + 10f, type.laserColor2, 0.12f * sat * Math.min(k, 2f));
             }
         }
         Draw.reset();

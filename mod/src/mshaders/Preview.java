@@ -186,7 +186,9 @@ class Preview{
             // "back" leads to another page (the dialog stays open; the game's sound page was heard muted then)
             // (the page, not the row: a section opened or closed rebuilds the rows, while the pointer is on its title)
             if(row != null && row.getScene() != null) page = row.parent != null ? row.parent : row;
-            if(!Vars.ui.settings.isShown() || hovered == null || (page != null && page.getScene() == null)){
+            // (and only while the settings are on top: a dialog opened from them - the boosters' - was covered by the
+            // panel of the row last hovered, "it covers this")
+            if(!Vars.ui.settings.isShown() || Core.scene.getDialog() != Vars.ui.settings || hovered == null || (page != null && page.getScene() == null)){
                 panel.remove();
                 hovered = picture = switchKey = null;
                 row = null;

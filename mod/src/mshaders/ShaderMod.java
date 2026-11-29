@@ -23,7 +23,7 @@ public class ShaderMod extends Mod{
     powerOn = "mshaders-power", powerStrength = "mshaders-power-strength", factoriesOn = "mshaders-factories",
     orePeekOn = "mshaders-ore-peek", weatherOn = "mshaders-weather", weatherStrength = "mshaders-weather-strength", weatherRain = "mshaders-weather-rain", weatherSnow = "mshaders-weather-snow", weatherSand = "mshaders-weather-sand", weatherSpore = "mshaders-weather-spore", weatherSnowPile = "mshaders-weather-snow-pile", weatherSandPile = "mshaders-weather-sand-pile", weatherSporePile = "mshaders-weather-spore-pile", weatherFog = "mshaders-weather-fog", wetOn = "mshaders-wet", cloudsOn = "mshaders-clouds", cloudsStrength = "mshaders-clouds-strength",
     heatOn = "mshaders-heat", heatStrength = "mshaders-heat-strength", beamsOn = "mshaders-beams",
-    artOn = "mshaders-art", fireOn = "mshaders-fire", menuWorldOn = "mshaders-menu-world", hitHeatOn = "mshaders-hit-heat", hitHeatStrength = "mshaders-hit-heat-strength", tracksOn = "mshaders-tracks", tracksStrength = "mshaders-tracks-strength", wakesOn = "mshaders-wakes", wakesStrength = "mshaders-wakes-strength",
+    artOn = "mshaders-art", fireOn = "mshaders-fire", menuWorldOn = "mshaders-menu-world", menuOwnSectors = "mshaders-menu-own-sectors", hitHeatOn = "mshaders-hit-heat", hitHeatStrength = "mshaders-hit-heat-strength", tracksOn = "mshaders-tracks", tracksStrength = "mshaders-tracks-strength", wakesOn = "mshaders-wakes", wakesStrength = "mshaders-wakes-strength",
     dayCampaign = "mshaders-day-campaign", dayOwn = "mshaders-day-own", dayMinutes = "mshaders-day-minutes", dayTint = "mshaders-day-tint",
     smokeShadowsOn = "mshaders-smoke-shadows", smokeShadowsStrength = "mshaders-smoke-shadows-strength",
     cutawayStyle = "mshaders-cutaway", cutawaySize = "mshaders-cutaway-size",
@@ -35,6 +35,8 @@ public class ShaderMod extends Mod{
     reactorFun = "mshaders-reactor-fun", reactorFound = "mshaders-reactor-found",
     glintOn = "mshaders-glint", glintStrength = "mshaders-glint-strength", glintBand = "mshaders-glint-band",
     normalsOn = "mshaders-normals", normalsStrength = "mshaders-normals-strength", normalsMetal = "mshaders-normals-metal", normalsHeight = "mshaders-normals-height", normalsOwnLight = "mshaders-normals-own-light", boostersOn = "mshaders-boosters", boostersTint = "mshaders-boosters-tint", boostersBreath = "mshaders-boosters-breath", boostersFlicker = "mshaders-boosters-flicker", devWatch = "mshaders-dev-watch", devButton = "mshaders-dev-button", devGlossTable = "mshaders-dev-gloss-table", devClock = "mshaders-dev-clock", devSquares = "mshaders-light-squares",
+    motionOn = "mshaders-motion", motionFast = "mshaders-motion-fast", motionStrength = "mshaders-motion-strength",
+    glassOn = "mshaders-glass", glassStrength = "mshaders-glass-strength",
     postOn = "mshaders-post", vignette = "mshaders-vignette", saturation = "mshaders-saturation", contrast = "mshaders-contrast", warmth = "mshaders-warmth", spare = "mshaders-spare";
 
     /**
@@ -92,6 +94,8 @@ public class ShaderMod extends Mod{
             cutawayStyle, 1, cutawaySize, 100, orePeekOn, true, weatherOn, true, weatherStrength, 100, weatherRain, 100, weatherSnow, 100, weatherSand, 100, weatherSpore, 100, weatherSnowPile, 100, weatherSandPile, 100, weatherSporePile, 100, weatherFog, 100, wetOn, true, cloudsOn, false, cloudsStrength, 100, heatOn, true, heatStrength, 100, beamsOn, true, hitHeatOn, true, hitHeatStrength, 100, artOn, true, tracksOn, true, tracksStrength, 100, wakesOn, true, wakesStrength, 100, dayCampaign, true, dayOwn, false, dayMinutes, 12, dayTint, 100, smokeShadowsOn, true, smokeShadowsStrength, 100,
             powerOn, true, powerStrength, 100, factoriesOn, true,
             blastsOn, true, blastsShock, 100, blastsFlash, 100, blastsScorch, 100, blastsScorchTime, 5, blastsDust, 100,
+            motionOn, false, motionFast, true, motionStrength, 100,
+            glassOn, true, glassStrength, 100,
             postOn, true, vignette, 35, saturation, 115, contrast, 108, warmth, 15, spare, 100
         );
 
@@ -137,6 +141,7 @@ public class ShaderMod extends Mod{
         Cutaway.init();
         OrePeek.init();
         PowerLines.init();
+        Glass.init();
         Factories.init();
         MenuWorld.init();
         LogoLight.init();
@@ -230,6 +235,8 @@ public class ShaderMod extends Mod{
             f.check(powerOn, true);
             f.slider(powerStrength, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
             f.check(factoriesOn, true);
+            f.check(glassOn, true);
+            f.slider(glassStrength, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
             f.check(orePeekOn, true);
 
             f.section("units");
@@ -302,6 +309,12 @@ public class ShaderMod extends Mod{
             f.slider(blastsScorch, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
             f.slider(blastsScorchTime, 5, 1, 60, 1, i -> Core.bundle.format("mshaders.seconds", i));
 
+            // motion blur: off as it comes (many players turn it off first thing); "fast motion only" under it, on
+            f.section("motion");
+            f.check(motionOn, false);
+            f.check(motionFast, true);
+            f.slider(motionStrength, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
+
             f.section("post");
             f.check(postOn, true);
             f.slider(vignette, 35, 0, 100, 5, i -> i + "%");
@@ -311,6 +324,7 @@ public class ShaderMod extends Mod{
             f.slider(spare, 100, 0, 100, 5, i -> i == 0 ? off : i + "%");
             // (after the sliders: they go by the switch above them, the colour pass)
             f.check(menuWorldOn, true);
+            f.check(menuOwnSectors, true);
         });
 
         // The two switches for those who draw pictures are no effects: they sit with the game's own developer options
@@ -449,6 +463,7 @@ public class ShaderMod extends Mod{
         s.put(lightsOn, false);
         s.put(weatherOn, false);
         s.put(beamsOn, false);
+        s.put(glassOn, false);
         s.put(hitHeatOn, false);
         s.put(shieldsHex, 0);
         s.put(lightsDetail, 50);
@@ -459,7 +474,7 @@ public class ShaderMod extends Mod{
     static void full(){
         for(String key : new String[]{glintOn, shadowQuality, smokeShadowsOn, tracksOn, wakesOn, shieldsRefract, normalsOn, reflectOn,
             lightsUnits, heatOn, liquidsOn, shadowAo, pulsesHaze, lightsOn, weatherOn, wetOn, cloudsOn, beamsOn, hitHeatOn, waterOn, shadowOn, floorsOn,
-            shieldsHex, lightsDetail, lightsMax, dayOwn}){
+            shieldsHex, lightsDetail, lightsMax, dayOwn, glassOn}){
             Core.settings.remove(key);
         }
     }

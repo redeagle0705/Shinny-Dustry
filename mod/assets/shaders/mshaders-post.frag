@@ -44,6 +44,12 @@ uniform float u_contrast;      // 1 = unchanged
 uniform float u_warmth;        // 0 = unchanged, + warmer, - cooler
 uniform vec4 u_sky;            // the light of the time of day (Daytime.java): the picture is multiplied by rgb, a = how much
 uniform vec2 u_night;          // night: x = how much (0 = day), y = how bright the moonlit world is (1 = as by day)
+// (a ninth texture: only where the card has more than 8 units - else, declared and read, the shader is not linked at
+// all; Scene puts the #define in front)
+#ifdef ADDED
+uniform sampler2D u_added;      // what the shot and effect layers added to the picture this frame (Scene: glow)
+uniform float u_addedNow;       // 1 when u_added is from this frame
+#endif
 uniform vec4 u_waves[16];      // waves of menders: x, y in world units, how far along (0 .. 1), range (0 = not in use)
 uniform vec4 u_waveColors[16];
 uniform vec4 u_shapes4[24];    // the places of the menders of up to four groups whose waves run: 12 points a slot, two to a vec4
@@ -819,6 +825,37 @@ void main(){    vec2 uv = v_texCoords;
         // out, not a hole of daylight - at first it gave back the whole day inside a sharp circle)
         vec3 lamp = vec3(0.0);
         if(u_light > 0.001) lamp = vec3(1.0) - exp(-texture2D(u_lightmap, uv).rgb * 1.4);
+        // Shots, beams, explosions shine by themselves: their own colour, not the moon's (the maker: "the bullets' light
+        // turning to night light at night is odd"). What the shot and effect layers added this frame is taken off, the
+        // rest graded to moonlight, and the light put back as it was - not the whole pixel spared, which left a patch
+        // of daylight under every halo of bloom. Only light counts: what it added is coloured, or the pixel it made is
+        // near white (a grey-white shot over the ground) - grey smoke and dust, mid-grey, are no light: graded with the
+        // ground.
+        // A pale shot over pale ground (a graphite bullet over snow) adds little to what was there - its light is the
+        // whole of the pixel, though: a pixel a shot made near white is kept as it is (not a faint halo: that only gives
+        // back what it added).
+        vec3 shine = vec3(0.0), before = color;
+        float whole = 0.0;
+#ifdef ADDED
+        if(u_addedNow > 0.5){
+            vec3 added = texture2D(u_added, uv).rgb;
+            float m = max(added.r, max(added.g, added.b)), n = min(added.r, min(added.g, added.b));
+            float top = max(color.r, max(color.g, color.b));
+            // (near white alone does not tell a shot from the game's bloom over snow, which adds a little to a pixel
+            // that was white already: a shot is sharp - it adds much more here than half a tile away - bloom is smooth)
+            vec2 step3 = 4.0 / u_resolution;
+            vec3 a1 = texture2D(u_added, uv + vec2(step3.x, 0.0)).rgb, a2 = texture2D(u_added, uv - vec2(step3.x, 0.0)).rgb;
+            vec3 a3 = texture2D(u_added, uv + vec2(0.0, step3.y)).rgb, a4 = texture2D(u_added, uv - vec2(0.0, step3.y)).rgb;
+            float around = (max(a1.r, max(a1.g, a1.b)) + max(a2.r, max(a2.g, a2.b)) + max(a3.r, max(a3.g, a3.b)) + max(a4.r, max(a4.g, a4.b))) * 0.25;
+            float sharp = smoothstep(0.03, 0.10, m - around);
+            float lit = smoothstep(0.04, 0.20, m) * max(smoothstep(0.10, 0.35, m - n), smoothstep(0.70, 0.90, top) * sharp);
+            // (never below nothing: the contrast above can leave the darkest channels a little under 0)
+            shine = min(added * lit, max(color, vec3(0.0)));
+            whole = smoothstep(0.06, 0.20, m) * smoothstep(0.75, 0.92, top) * sharp;
+        }
+#endif
+        vec3 base = color - shine;
+        color = base;
         float g = luma(color);
         vec3 moon = mix(vec3(g), color, 0.40) * vec3(0.62, 0.74, 1.0) * u_night.y;
         // the brightest things (glowing parts, fire, molten slag) keep some of their colour: they shine on their own
@@ -828,7 +865,8 @@ void main(){    vec2 uv = v_texCoords;
         moon = mix(moon, color * 0.85, glow * 0.6);
         // (a little less colour in what the light falls on: cold light on grass came out neon green)
         vec3 night = moon + mix(vec3(g), color, 0.7) * lamp * 1.0;
-        color = mix(color, min(night, max(color, moon)), clamp(u_night.x, 0.0, 1.0));
+        color = mix(color, min(night, max(color, moon)), clamp(u_night.x, 0.0, 1.0)) + shine;
+        color = mix(color, before, whole);
     }
 
     // oval vignette: 0 in the middle, 1 in the corners

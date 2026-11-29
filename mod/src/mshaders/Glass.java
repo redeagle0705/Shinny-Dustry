@@ -1,0 +1,825 @@
+package mshaders;
+
+import arc.*;
+import arc.graphics.*;
+import arc.graphics.Texture.*;
+import arc.graphics.g2d.*;
+import arc.graphics.gl.*;
+import arc.math.*;
+import arc.struct.*;
+import arc.util.*;
+import mindustry.*;
+import mindustry.game.EventType.*;
+import mindustry.gen.*;
+import mindustry.graphics.*;
+import mindustry.type.*;
+import mindustry.world.*;
+import mindustry.world.blocks.defense.turrets.*;
+import mindustry.world.blocks.liquid.*;
+import mindustry.world.draw.*;
+
+import java.nio.*;
+
+/**
+ * Liquid behind glass: the window of a conduit, of a liquid router or tank, and of a liquid turret's head (wave,
+ * tsunami) - one look for all of them ("one glass and liquid effect, used by all").
+ *
+ * The game shows the liquid in these as a flat colour (or its liquid animation) seen through a gap in the sprite laid
+ * over it, with a few white strokes painted on as the shine of the glass. Here every such window is drawn once more,
+ * over what the game drew, through a shader (mshaders-glass.frag):
+ *   - the liquid: moving along the pipe, slowly turning in a tank, by what kind of liquid it is - hot ones glow in
+ *     seams, cold ones glitter, thick ones move slowly with an oily sheen, gases drift in wisps; seen through curved
+ *     glass, so it is bent towards the rim; how full it is shows as the liquid drawing back from the rim;
+ *   - the glass: a brighter rim, and a highlight on the side towards the sun that slides as the view moves, in place
+ *     of the painted strokes;
+ *   - in a turret's head the liquid lags when the head turns and slops back, and every shot sets it rippling.
+ *
+ * Where the window is comes from the game's own sprites (read once, when the first world is shown): the parts of
+ * the liquid's shape that the sprite over it leaves open. Each window is kept as a small picture (Shape):
+ *   alpha = how open (the glass's own half-clear pixels count half), blue = how near the rim (0 middle, 1 rim),
+ *   red, green = which way the liquid runs there (a conduit only; 0.5 = nowhere).
+ * Drawn before the shading of the blocks (the normal maps lie over it like over any block), and for turret heads
+ * before theirs.
+ */
+public class Glass{
+    /** A window: its picture in the sheet and how large it is drawn (world units). */
+    private static class Shape{
+        TextureRegion region;
+        /** where in the sheet, pixels (the region is made once the sheet is a texture) */
+        int sx, sy, pw, ph;
+        float w, h;
+    }
+
+    private static final int sheetSize = 512, room = 256;
+    /** A conduit's shapes: blendbits 0..4; then the same with the front capped, with the back capped, with both. */
+    private static final int shapesPerCap = 5;
+    /** Kinds, as the shader reads them (flags, low two bits). */
+    private static final int pipe = 0, tank = 1, turret = 2;
+
+    private static boolean built, failed;
+    private static Pixmap sheet;
+    private static Texture texture;
+    private static int packX = 1, packY = 1, rowTall;
+    private static final ObjectMap<Block, Shape[]> shapes = new ObjectMap<>();
+
+    private static Shader shader;
+    private static final Blending over = new Blending(Gl.one, Gl.oneMinusSrcAlpha, Gl.one, Gl.oneMinusSrcAlpha);
+    private static final Seq<Building> heads = new Seq<>();
+    private static int drawnBlocks, drawnHeads;
+
+    // the turret being drawn (read by the shader's apply()): its middle, how far its liquid has slopped (world units), how hard it ripples
+    private static float centerX, centerY, sloshX, sloshY, ripple;
+
+    /** How the liquid in each turret head moves: x, y, speed x, speed y, last rotation, last heat, ripple. */
+    private static final ObjectMap<Building, float[]> sloshes = new ObjectMap<>();
+    private static long lastSweep;
+
+    private static final Runnable blockPass = Clock.timed("glass", Glass::drawBlocks), headPass = Clock.timed("glass", Glass::drawHeads);
+
+    public static void init(){
+        Events.run(Trigger.update, () -> {
+            if(!built && !failed && ShaderMod.inWorld() && on()) build();
+        });
+        Events.run(Trigger.draw, Glass::queue);
+        Events.on(WorldLoadEvent.class, e -> sloshes.clear());
+    }
+
+    static boolean on(){
+        return Core.settings.getBool(ShaderMod.glassOn, true);
+    }
+
+    /** How many windows were drawn last frame (for the test report): blocks, turret heads. */
+    static String status(){
+        if(failed) return "unavailable";
+        if(!built) return "not built";
+        return drawnBlocks + " block(s), " + drawnHeads + " head(s), " + shapes.size + " kind(s)";
+    }
+
+    private static void queue(){
+        drawnBlocks = drawnHeads = 0;
+        if(!built || shader == null || !on() || !ShaderMod.inWorld() || Vars.world == null || Vars.renderer.pixelate) return;
+        // right after the buildings and before their cracks (Layer.blockCracks) and what is laid over blocks (HitHeat,
+        // Beams at Layer.blockOver): drawn later, it hid all of those inside the window; still before the shading of
+        // the normal maps (Layer.turret - 1, Scene.shapePass)
+        Draw.draw(Layer.blockCracks - 0.05f, blockPass);
+        // after the turret heads (Layer.turret), before their shading (Layer.turret + 0.05, Scene.headPass)
+        Draw.draw(Layer.turret + 0.02f, headPass);
+    }
+
+    // ---------------------------------------------------------------------------------------------------- drawing
+
+    private static void begin(){
+        Draw.flush();
+        Draw.sort(false);
+        Draw.shader(shader);
+        Draw.blend(over);
+    }
+
+    private static void end(){
+        Draw.flush();
+        Draw.color();
+        Draw.mixcol();
+        Draw.shader();
+        Draw.blend();
+        Draw.sort(true);
+    }
+
+    private static void drawBlocks(){
+        heads.clear();
+        float hw = Core.camera.width / 2f, hh = Core.camera.height / 2f;
+        int margin = 3;
+        int x0 = Math.max((int)((Core.camera.position.x - hw) / Vars.tilesize) - margin, 0);
+        int y0 = Math.max((int)((Core.camera.position.y - hh) / Vars.tilesize) - margin, 0);
+        int x1 = Math.min((int)((Core.camera.position.x + hw) / Vars.tilesize) + margin, Vars.world.width() - 1);
+        int y1 = Math.min((int)((Core.camera.position.y + hh) / Vars.tilesize) + margin, Vars.world.height() - 1);
+        centerX = centerY = sloshX = sloshY = ripple = 0f;
+        begin();
+        int drawn = 0;
+        for(int y = y0; y <= y1; y++){
+            for(int x = x0; x <= x1; x++){
+                Building build = Vars.world.tile(x, y).build;
+                if(build == null || build.tile.x != x || build.tile.y != y || build.liquids == null) continue;
+                Shape[] of = shapes.get(build.block);
+                if(of == null) continue;
+                // what the game leaves out (BlockRenderer.drawBlocks): nothing the fog of war hides
+                if(build.inFogTo(Vars.player.team()) && !build.wasVisible) continue;
+                if(build instanceof Turret.TurretBuild){
+                    heads.add(build);
+                    continue;
+                }
+                if(draw(build, of)) drawn++;
+            }
+        }
+        end();
+        drawnBlocks = drawn;
+        sweep();
+    }
+
+    private static boolean draw(Building build, Shape[] of){
+        Liquid liquid = build.liquids.current();
+        if(build instanceof Conduit.ConduitBuild p){
+            if(p.blendbits < 0 || p.blendbits >= shapesPerCap) return false;
+            // the window less the end caps where it has them (plated, reinforced: Conduit.capRegion, drawn under the top)
+            int slot = p.blendbits;
+            if(of.length > shapesPerCap){
+                if(p.capped) slot += shapesPerCap;
+                if(p.backCapped) slot += shapesPerCap * 2;
+            }
+            if(slot >= of.length || of[slot] == null) slot = p.blendbits;
+            if(of[slot] == null) return false;
+            Shape s = of[slot];
+            // Conduit.ConduitBuild.draw: the liquid at smoothLiquid; the top turned by rotation * 90, mirrored by yscl
+            boolean flowing = build.liquids.currentAmount() > 0.0001f && !p.capped;
+            put(liquid, p.smoothLiquid, build.rotdeg(), pipe, p.yscl < 0, flowing);
+            Draw.rect(s.region, build.x, build.y, s.w, s.h * (p.yscl < 0 ? -1f : 1f), build.rotdeg());
+            return true;
+        }
+        Shape s = of[0];
+        if(s == null) return false;
+        // LiquidRouter.LiquidRouterBuild.draw: tiled liquid frames at amount / capacity, not turned
+        float amount = build.liquids.currentAmount();
+        put(liquid, amount > 0.001f ? amount / build.block.liquidCapacity : 0f, 0f, tank, false, false);
+        Draw.rect(s.region, build.x, build.y, s.w, s.h);
+        return true;
+    }
+
+    private static void drawHeads(){
+        if(heads.isEmpty()) return;
+        begin();
+        int drawn = 0;
+        for(Building build : heads){
+            if(!(build instanceof Turret.TurretBuild t) || !build.isValid()) continue;
+            Shape[] of = shapes.get(build.block);
+            if(of == null || of[0] == null) continue;
+            Shape s = of[0];
+            // the liquid the game shows there (DrawTurret.liquidDraw, if a turret sets it: a modded one that always
+            // shows its coolant), else the one it holds now
+            Liquid liquid = ((Turret)build.block).drawer instanceof DrawTurret d && d.liquidDraw != null ? d.liquidDraw : build.liquids.current();
+            float fill = Mathf.clamp(build.liquids.get(liquid) / Math.max(build.block.liquidCapacity, 0.0001f));
+            // DrawTurret.drawTurret: at the head's place (pushed back by its recoil), turned by drawrot()
+            float x = t.x + t.recoilOffset.x, y = t.y + t.recoilOffset.y;
+            float[] m = slosh(t);
+            // each head has a slop of its own: sent to the shader on its own
+            Draw.flush();
+            centerX = x;
+            centerY = y;
+            sloshX = m[0];
+            sloshY = m[1];
+            ripple = m[6];
+            put(liquid, fill, t.drawrot(), turret, false, false);
+            Draw.rect(s.region, x, y, s.w, s.h, t.drawrot());
+            Draw.flush();
+            drawn++;
+        }
+        centerX = centerY = sloshX = sloshY = ripple = 0f;
+        end();
+        drawnHeads = drawn;
+    }
+
+    /**
+     * What one window needs, as the colours of its sprite:
+     *   colour       the liquid's colour, alpha = how full;
+     *   mix colour   red, green = cosine and sine of the turn (0..1), blue = kind + 4 if mirrored + 8 if it flows,
+     *                alpha = what kind of liquid (style).
+     */
+    private static void put(Liquid liquid, float fill, float degrees, int kind, boolean mirrored, boolean flowing){
+        Color c = liquid.color;
+        Draw.color(c.r, c.g, c.b, Mathf.clamp(fill));
+        int flags = kind + (mirrored ? 4 : 0) + (flowing ? 8 : 0);
+        // (+ 0.5: the colour is packed as 255 * value cut down to a whole number)
+        Tmp.c2.set(Mathf.cosDeg(degrees) * 0.5f + 0.5f, Mathf.sinDeg(degrees) * 0.5f + 0.5f, (flags + 0.5f) / 255f, 1f);
+        Draw.mixcol(Tmp.c2, (style(liquid) + 0.5f) / 255f);
+    }
+
+    /**
+     * What kind of liquid, in one byte: hot (0..3) * 32 + thick (0..3) * 8 + gas * 4 + cold * 2. (The lowest bit is
+     * lost: the game packs a colour's alpha without it - Color.toFloatBits.)
+     * By what the game says of it, so liquids from other mods get a look too: water (temperature 0.5) is neither hot
+     * nor cold, slag (1.0) is as hot as it goes, cryofluid (0.25) is cold; oil (viscosity 0.75) is thick.
+     */
+    private static int style(Liquid liquid){
+        int hot = Mathf.clamp(Math.round((liquid.temperature - 0.55f) / 0.45f * 3f), 0, 3);
+        int thick = Mathf.clamp(Math.round((liquid.viscosity - 0.5f) / 0.4f * 3f), 0, 3);
+        int gas = liquid.gas ? 1 : 0, cold = liquid.temperature < 0.4f ? 1 : 0;
+        return hot * 32 + thick * 8 + gas * 4 + cold * 2;
+    }
+
+    /**
+     * The liquid in a turret's head: it lags when the head turns (thrown to the side the head turns away from) and
+     * slops back, as on a spring; a shot pushes it back a little and sets it rippling.
+     * @return x, y (world units, how far it has slopped), speed x, speed y, last rotation, last heat, ripple 0..1
+     */
+    private static float[] slosh(Turret.TurretBuild t){
+        float[] m = sloshes.get(t);
+        long frame = Core.graphics.getFrameId();
+        if(m == null){
+            m = new float[]{0f, 0f, 0f, 0f, t.rotation, t.heat, 0f, frame};
+            sloshes.put(t, m);
+        }
+        // not drawn last frame (out of view, in the fog): what it last saw of the head is old - begin again from now,
+        // or the turns and shots meanwhile came all at once
+        if(m[7] < frame - 1.5f){
+            m[4] = t.rotation;
+            m[5] = t.heat;
+        }
+        m[7] = frame;
+        float dt = Vars.state.isPaused() ? 0f : Math.min(Time.delta, 3f);
+        if(dt <= 0f) return m;
+        // how fast the head turns, degrees per tick, and which way that throws the liquid (across the aim, behind the turn)
+        float turn = (((t.rotation - m[4]) % 360f + 540f) % 360f - 180f) / dt;
+        m[4] = t.rotation;
+        float across = t.rotation + 90f, push = Mathf.clamp(-turn * 0.45f, -2.2f, 2.2f);
+        float tx = Angles.trnsx(across, push), ty = Angles.trnsy(across, push);
+        // a shot: the heat jumps up (Turret.bullet sets it to 1)
+        if(t.heat > m[5] + 0.25f){
+            m[6] = 1f;
+            m[2] -= Angles.trnsx(t.rotation, 0.35f);
+            m[3] -= Angles.trnsy(t.rotation, 0.35f);
+        }
+        m[5] = t.heat;
+        // spring towards where it is thrown, damped
+        float k = 0.06f, damp = 0.10f;
+        m[2] += ((tx - m[0]) * k - m[2] * damp) * dt;
+        m[3] += ((ty - m[1]) * k - m[3] * damp) * dt;
+        m[0] += m[2] * dt;
+        m[1] += m[3] * dt;
+        float len = Mathf.len(m[0], m[1]);
+        if(len > 2.5f){
+            m[0] *= 2.5f / len;
+            m[1] *= 2.5f / len;
+        }
+        m[6] = Math.max(m[6] - 0.02f * dt, 0f);
+        return m;
+    }
+
+    /** Now and then: forget heads that are gone. */
+    private static void sweep(){
+        long frame = Core.graphics.getFrameId();
+        if(frame - lastSweep < 300) return;
+        lastSweep = frame;
+        Seq<Building> gone = null;
+        for(Building b : sloshes.keys()){
+            if(!b.isValid()){
+                if(gone == null) gone = new Seq<>();
+                gone.add(b);
+            }
+        }
+        if(gone != null) for(Building b : gone) sloshes.remove(b);
+    }
+
+    // ---------------------------------------------------------------------------------------------------- the shapes
+
+    /** Reads the windows out of the game's sprites, once. Not in the middle of a frame's drawing (it draws itself). */
+    private static void build(){
+        built = true;
+        FrameBuffer buffer = null;
+        try{
+            buffer = new FrameBuffer(room, room);
+            ByteBuffer pixels = Buffers.newByteBuffer(room * room * 4);
+            sheet = new Pixmap(sheetSize, sheetSize);
+            for(Block block : Vars.content.blocks()){
+                try{
+                    if(block instanceof Conduit c) conduit(c, buffer, pixels);
+                    else if(block instanceof LiquidRouter r) router(r, buffer, pixels);
+                    else if(block instanceof Turret t && t.drawer instanceof DrawTurret d) turret(t, d, buffer, pixels);
+                }catch(Throwable e){
+                    Log.err("[mshaders] glass of " + block.name + " left out", e);
+                }
+            }
+            // (to look at the windows: -Dmshaders.glass.dump=<file.png>)
+            String dump = System.getProperty("mshaders.glass.dump");
+            if(dump != null) PixmapIO.writePng(new arc.files.Fi(dump), sheet);
+            texture = new Texture(sheet);
+            texture.setFilter(TextureFilter.nearest, TextureFilter.nearest);
+            for(Shape[] of : shapes.values()){
+                for(Shape s : of) if(s != null) s.region = new TextureRegion(texture, s.sx, s.sy, s.pw, s.ph);
+            }
+            shader = new Shader(ShaderMod.source("mshaders-shot.vert"), ShaderMod.source("mshaders-glass.frag")){
+                @Override
+                public void apply(){
+                    setUniformf("u_time", Time.time / 60f);
+                    setUniformf("u_sunDir", ShaderMod.sunX(), ShaderMod.sunY());
+                    setUniformf("u_day", ShaderMod.daylight());
+                    setUniformf("u_eye", Core.camera.position.x, Core.camera.position.y);
+                    setUniformf("u_texel", 1f / sheetSize, 1f / sheetSize);
+                    setUniformf("u_strength", ShaderMod.percent(ShaderMod.glassStrength, 100));
+                    setUniformf("u_center", centerX, centerY);
+                    setUniformf("u_slosh", sloshX, sloshY, ripple);
+                }
+            };
+            Log.info("[mshaders] glass windows: @ block(s)", shapes.size);
+        }catch(Throwable e){
+            Log.err("[mshaders] liquid behind glass stays as the game draws it", e);
+            failed = true;
+            shapes.clear();
+        }finally{
+            if(buffer != null) buffer.dispose();
+            if(sheet != null){
+                sheet.dispose();
+                sheet = null;
+            }
+        }
+    }
+
+    /** A conduit: per shape (blendbits 0..4) the bottom (the liquid's channel) where the top leaves it open. */
+    private static void conduit(Conduit c, FrameBuffer buffer, ByteBuffer pixels){
+        if(c.topRegions == null || c.botRegions == null) return;
+        int kinds = Math.min(Math.min(c.topRegions.length, c.botRegions.length), shapesPerCap);
+        // a conduit with end caps (plated, reinforced): the game lays the cap in under the top, at the front when nothing
+        // takes the liquid there, at the back of a straight piece when nothing feeds it - so the window has those cut
+        // out, as four sets of shapes (the cap is the same up and down, so the top's mirroring does not change it)
+        boolean caps = c.capRegion != null && c.capRegion.found();
+        Shape[] of = new Shape[caps ? shapesPerCap * 4 : shapesPerCap];
+        boolean any = false;
+        for(int bits = 0; bits < kinds; bits++){
+            TextureRegion top = c.topRegions[bits], bottom = c.botRegions[bits];
+            if(top == null || !top.found() || bottom == null || !bottom.found()) continue;
+            int w = wide(top), h = tall(top);
+            float[] over = read(top, w, h, buffer, pixels), under = read(bottom, w, h, buffer, pixels);
+            if(over == null || under == null) continue;
+            float[] cap = caps ? read(c.capRegion, w, h, buffer, pixels) : null;
+            for(int set = 0; set < (cap != null ? 4 : 1); set++){
+                boolean front = (set & 1) != 0, back = (set & 2) != 0;
+                // (a back cap only on a straight piece: ConduitBuild.onProximityUpdate)
+                if(back && bits != 0) continue;
+                float[] open = new float[w * h];
+                for(int y = 0; y < h; y++){
+                    for(int x = 0; x < w; x++){
+                        int i = y * w + x;
+                        float shut = 0f;
+                        if(front) shut = Math.max(shut, cap[i * 4 + 3]);
+                        // the back cap: the cap turned half round
+                        if(back) shut = Math.max(shut, cap[((h - 1 - y) * w + (w - 1 - x)) * 4 + 3]);
+                        open[i] = under[i * 4 + 3] * (1f - over[i * 4 + 3]) * (1f - shut);
+                    }
+                }
+                // The white strokes on a conduit's glass are its arrows - which way it runs - and stay as the game draws
+                // them (the maker: "the top of the pipe must not be covered: it shows the direction"). Only the shape
+                // of the channel (where the rim is, which way it runs) is worked out as if they were glass, so they
+                // leave no rings in the liquid round them.
+                float[] whole = open.clone();
+                strokes(whole, over, under, w, h);
+                of[bits + set * shapesPerCap] = shape(open, whole, w, h, true, null);
+                any |= of[bits + set * shapesPerCap] != null;
+            }
+        }
+        if(any) shapes.put(c, of);
+    }
+
+    /** A liquid router or tank: the liquid fills its inside (less the padding); the frame over it leaves a window. */
+    private static void router(LiquidRouter r, FrameBuffer buffer, ByteBuffer pixels){
+        TextureRegion top = r.region, bottom = r.bottomRegion;
+        if(top == null || !top.found() || bottom == null || !bottom.found()) return;
+        int w = wide(top), h = tall(top);
+        float[] over = read(top, w, h, buffer, pixels), under = read(bottom, w, h, buffer, pixels);
+        if(over == null || under == null) return;
+        // LiquidBlock.drawTiledFrames: the liquid covers the block less liquidPadding on every side (4 pixels a unit)
+        float pad = r.liquidPadding * 4f;
+        float[] open = new float[w * h];
+        for(int y = 0; y < h; y++){
+            for(int x = 0; x < w; x++){
+                int i = y * w + x;
+                boolean inside = x + 0.5f >= pad && x + 0.5f <= w - pad && y + 0.5f >= pad && y + 0.5f <= h - pad;
+                open[i] = inside ? under[i * 4 + 3] * (1f - over[i * 4 + 3]) : 0f;
+            }
+        }
+        boolean[] marked = strokes(open, over, under, w, h);
+        Shape s = shape(open, open, w, h, false, marked);
+        if(s != null) shapes.put(r, new Shape[]{s});
+    }
+
+    /**
+     * A turret whose head shows its liquid (DrawTurret.liquid: wave, tsunami): the liquid's own sprite is the window.
+     * The white strokes the game lays over it (its "-top" sprite) are drawn over by this, and the moving highlight
+     * takes their place. Not for turrets put together from parts (they are drawn over the liquid).
+     */
+    private static void turret(Turret t, DrawTurret d, FrameBuffer buffer, ByteBuffer pixels){
+        if(d.liquid == null || !d.liquid.found() || d.parts.size > 0) return;
+        int w = wide(d.liquid), h = tall(d.liquid);
+        float[] liquid = read(d.liquid, w, h, buffer, pixels);
+        if(liquid == null) return;
+        float[] open = new float[w * h];
+        for(int i = 0; i < open.length; i++) open[i] = liquid[i * 4 + 3];
+        // the white strokes of its "-top" over the window: marked, covered in full by the shader (as a tank's) - a head
+        // empty or half full showed them through, beside the moving highlight
+        boolean[] marked = null;
+        if(d.top != null && d.top.found() && wide(d.top) == w && tall(d.top) == h){
+            float[] top = read(d.top, w, h, buffer, pixels);
+            if(top != null){
+                marked = new boolean[w * h];
+                for(int i = 0; i < marked.length; i++) marked[i] = top[i * 4 + 3] > 0.3f && open[i] > 0.5f;
+            }
+        }
+        Shape s = shape(open, open, w, h, false, marked);
+        if(s != null) shapes.put(t, new Shape[]{s});
+    }
+
+    /**
+     * The white strokes painted on the glass (bright pixels of the top, over the channel, with open glass on both
+     * sides of them within a few pixels) count as window too: the moving highlight takes their place.
+     * @return which pixels they were
+     */
+    private static boolean[] strokes(float[] open, float[] over, float[] under, int w, int h){
+        boolean[] glass = new boolean[w * h], stroke = new boolean[w * h];
+        for(int i = 0; i < glass.length; i++) glass[i] = open[i] > 0.5f;
+        // the bright strokes themselves: every bright pixel that joins the open glass, however wide (the stripes across
+        // a tank's window are five pixels, the shine in a router's a blot of eight)
+        IntQueue queue = new IntQueue();
+        for(int i = 0; i < glass.length; i++) if(glass[i]) queue.addLast(i);
+        while(queue.size > 0){
+            int i = queue.removeFirst(), x = i % w, y = i / w;
+            for(int k = 0; k < 8; k++){
+                int px = x + (k == 0 || k == 4 || k == 5 ? 1 : k == 1 || k == 6 || k == 7 ? -1 : 0);
+                int py = y + (k == 2 || k == 4 || k == 6 ? 1 : k == 3 || k == 5 || k == 7 ? -1 : 0);
+                if(px < 0 || py < 0 || px >= w || py >= h) continue;
+                int j = py * w + px;
+                if(glass[j] || stroke[j] || over[j * 4 + 3] < 0.3f || under[j * 4 + 3] < 0.5f) continue;
+                float luma = over[j * 4] * 0.3f + over[j * 4 + 1] * 0.55f + over[j * 4 + 2] * 0.15f;
+                if(luma < 0.8f) continue;
+                stroke[j] = true;
+                queue.addLast(j);
+            }
+        }
+        for(int i = 0; i < glass.length; i++){
+            if(stroke[i]){
+                glass[i] = true;
+                open[i] = Math.max(open[i], under[i * 4 + 3]);
+            }
+        }
+        // ... and the outline they are drawn with (the grey of the frame, so known only by lying right next to a
+        // stroke, between glass): left standing, it was a thin line through the liquid where each stroke had been
+        for(int pass = 0; pass < 2; pass++){
+            boolean[] add = new boolean[w * h];
+            for(int y = 0; y < h; y++){
+                for(int x = 0; x < w; x++){
+                    int i = y * w + x;
+                    if(glass[i] || under[i * 4 + 3] < 0.5f || !touches(stroke, w, h, x, y) || !between(glass, w, h, x, y, 2)) continue;
+                    add[i] = true;
+                }
+            }
+            for(int i = 0; i < add.length; i++){
+                if(add[i]){
+                    glass[i] = stroke[i] = true;
+                    open[i] = Math.max(open[i], under[i * 4 + 3]);
+                }
+            }
+        }
+        return stroke;
+    }
+
+    /** Is there glass on both sides of that pixel, within "reach" pixels (left and right, up and down, or across)? */
+    private static boolean between(boolean[] glass, int w, int h, int x, int y, int reach){
+        return (near(glass, w, h, x, y, -1, 0, reach) && near(glass, w, h, x, y, 1, 0, reach))
+            || (near(glass, w, h, x, y, 0, -1, reach) && near(glass, w, h, x, y, 0, 1, reach))
+            || (near(glass, w, h, x, y, -1, -1, reach) && near(glass, w, h, x, y, 1, 1, reach))
+            || (near(glass, w, h, x, y, -1, 1, reach) && near(glass, w, h, x, y, 1, -1, reach));
+    }
+
+    /** Does that pixel touch a stroke (the eight around it)? */
+    private static boolean touches(boolean[] stroke, int w, int h, int x, int y){
+        for(int dy = -1; dy <= 1; dy++){
+            for(int dx = -1; dx <= 1; dx++){
+                int px = x + dx, py = y + dy;
+                if((dx != 0 || dy != 0) && px >= 0 && py >= 0 && px < w && py < h && stroke[py * w + px]) return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean near(boolean[] glass, int w, int h, int x, int y, int dx, int dy, int reach){
+        for(int k = 1; k <= reach; k++){
+            int px = x + dx * k, py = y + dy * k;
+            if(px < 0 || py < 0 || px >= w || py >= h) return false;
+            if(glass[py * w + px]) return true;
+        }
+        return false;
+    }
+
+    /**
+     * For a window between two walls (the closed pixels fall into exactly two pieces): the rim worked out across the
+     * channel, written into "rims" (1 at either wall, 0 midway). Anything else is left as it is.
+     */
+    private static void across(boolean[] in, float[] rims, int w, int h){
+        int n = w * h;
+        int[] wall = new int[n];
+        java.util.Arrays.fill(wall, -1);
+        int walls = 0;
+        IntQueue queue = new IntQueue();
+        for(int s = 0; s < n; s++){
+            if(in[s] || wall[s] >= 0) continue;
+            if(walls >= 2) return;
+            wall[s] = walls;
+            queue.addLast(s);
+            while(queue.size > 0){
+                int i = queue.removeFirst(), x = i % w, y = i / w;
+                for(int k = 0; k < 4; k++){
+                    int px = x + (k == 0 ? 1 : k == 1 ? -1 : 0), py = y + (k == 2 ? 1 : k == 3 ? -1 : 0);
+                    if(px < 0 || py < 0 || px >= w || py >= h) continue;
+                    int j = py * w + px;
+                    if(in[j] || wall[j] >= 0) continue;
+                    wall[j] = walls;
+                    queue.addLast(j);
+                }
+            }
+            walls++;
+        }
+        if(walls != 2) return;
+        // 0 on the one wall, 1 on the other; in between each pixel the mean of the four around it (past the edge of the
+        // sprite: the pixel at the edge - the channel runs on), many times over
+        float[] u = new float[n];
+        for(int i = 0; i < n; i++) u[i] = in[i] ? 0.5f : wall[i];
+        for(int t = 0; t < 600; t++){
+            for(int y = 0; y < h; y++){
+                for(int x = 0; x < w; x++){
+                    int i = y * w + x;
+                    if(!in[i]) continue;
+                    float l = u[y * w + Math.max(x - 1, 0)], r = u[y * w + Math.min(x + 1, w - 1)];
+                    float b = u[Math.max(y - 1, 0) * w + x], tp = u[Math.min(y + 1, h - 1) * w + x];
+                    u[i] = (l + r + b + tp) / 4f;
+                }
+            }
+        }
+        // a pixel next to a wall is half a pixel from it: stretched so it comes out as the distance did there
+        for(int i = 0; i < n; i++) if(in[i]) rims[i] = Mathf.clamp(Math.abs(u[i] * 2f - 1f));
+    }
+
+    /**
+     * A field made softer: each pixel of the window the mean of the window's pixels around it (3 x 3), "times" times
+     * over. Pixels outside the window keep their value (and count in: the rim stays at the rim); past the edge of the
+     * sprite counts as the pixel at the edge.
+     */
+    private static float[] soften(float[] field, boolean[] in, int w, int h, int times){
+        float[] a = field.clone(), b = new float[field.length];
+        for(int t = 0; t < times; t++){
+            for(int y = 0; y < h; y++){
+                for(int x = 0; x < w; x++){
+                    int i = y * w + x;
+                    if(!in[i]){
+                        b[i] = a[i];
+                        continue;
+                    }
+                    float sum = 0f;
+                    for(int dy = -1; dy <= 1; dy++){
+                        for(int dx = -1; dx <= 1; dx++){
+                            int px = Mathf.clamp(x + dx, 0, w - 1), py = Mathf.clamp(y + dy, 0, h - 1);
+                            sum += a[py * w + px];
+                        }
+                    }
+                    b[i] = sum / 9f;
+                }
+            }
+            float[] swap = a;
+            a = b;
+            b = swap;
+        }
+        return a;
+    }
+
+    private static int wide(TextureRegion r){
+        return r instanceof TextureAtlas.AtlasRegion a && a.originalWidth > 0 ? a.originalWidth : r.width;
+    }
+
+    private static int tall(TextureRegion r){
+        return r instanceof TextureAtlas.AtlasRegion a && a.originalHeight > 0 ? a.originalHeight : r.height;
+    }
+
+    /**
+     * The sprite as the game draws it (its packed pixels in the middle of its full size), read back: r, g, b, a per
+     * pixel, rows from the bottom up. Null if it does not fit.
+     */
+    private static float[] read(TextureRegion region, int w, int h, FrameBuffer buffer, ByteBuffer pixels){
+        if(w < 2 || h < 2 || w > room || h > room) return null;
+        Draw.flush();
+        Mat before = new Mat(Draw.proj());
+        buffer.begin(Color.clear);
+        try{
+            Draw.proj(new Mat().setOrtho(0f, 0f, room, room));
+            Draw.reset();
+            Draw.blend(Blending.disabled);
+            Draw.rect(region, w / 2f, h / 2f, region.width, region.height);
+            Draw.flush();
+            pixels.clear();
+            Gl.pixelStorei(Gl.packAlignment, 1);
+            Gl.readPixels(0, 0, w, h, Gl.rgba, Gl.unsignedByte, pixels);
+        }finally{
+            // (whatever happens, the buffer is let go and the drawing set back as it was)
+            Draw.blend();
+            buffer.end();
+            Draw.proj(before);
+        }
+        float[] out = new float[w * h * 4];
+        for(int i = 0; i < out.length; i++) out[i] = (pixels.get(i) & 0xff) / 255f;
+        return out;
+    }
+
+    /**
+     * The picture of a window, put into the sheet. Rows of "open" go from the bottom up.
+     * @param flows work out which way the liquid runs (a conduit: in from the back and the sides, out at the front, +x)
+     * @param marked the painted strokes (a tank; null for none): red 1 there, for the shader to cover them in full
+     */
+    private static Shape shape(float[] open, float[] whole, int w, int h, boolean flows, boolean[] marked){
+        // "open" says how much of each pixel is seen through; "whole" is the shape of the window as such (a conduit's
+        // arrows, which stay, counted in) - the rim and the way the liquid runs go by that
+        int n = w * h, filled = 0;
+        boolean[] in = new boolean[n];
+        for(int i = 0; i < n; i++) if(in[i] = whole[i] > 0.5f) filled++;
+        if(filled < 4) return null;
+
+        // how far each open pixel is from the closed ones (two sweeps, 1 straight and 1.41 across); past the edge of
+        // the sprite counts as open (a conduit's channel runs on into the next tile)
+        float[] d = new float[n];
+        for(int i = 0; i < n; i++) d[i] = in[i] ? 1e6f : 0f;
+        for(int y = 0; y < h; y++){
+            for(int x = 0; x < w; x++){
+                int i = y * w + x;
+                if(!in[i]) continue;
+                if(x > 0) d[i] = Math.min(d[i], d[i - 1] + 1f);
+                if(y > 0) d[i] = Math.min(d[i], d[i - w] + 1f);
+                if(x > 0 && y > 0) d[i] = Math.min(d[i], d[i - w - 1] + 1.414f);
+                if(x < w - 1 && y > 0) d[i] = Math.min(d[i], d[i - w + 1] + 1.414f);
+            }
+        }
+        for(int y = h - 1; y >= 0; y--){
+            for(int x = w - 1; x >= 0; x--){
+                int i = y * w + x;
+                if(!in[i]) continue;
+                if(x < w - 1) d[i] = Math.min(d[i], d[i + 1] + 1f);
+                if(y < h - 1) d[i] = Math.min(d[i], d[i + w] + 1f);
+                if(x < w - 1 && y < h - 1) d[i] = Math.min(d[i], d[i + w + 1] + 1.414f);
+                if(x > 0 && y < h - 1) d[i] = Math.min(d[i], d[i + w - 1] + 1.414f);
+            }
+        }
+        // how far the middle is from the rim: for a channel that runs off the edge of the sprite, as it is where it runs
+        // off (a bend's corner lies further from the walls than the channel is wide - measured there, its rim did not
+        // meet the straight piece next to it); else the furthest of all
+        float most = 1f, edgeMost = 0f;
+        for(int y = 0; y < h; y++){
+            for(int x = 0; x < w; x++){
+                int i = y * w + x;
+                if(!in[i] || d[i] >= 1e5f) continue;
+                most = Math.max(most, d[i]);
+                if(x == 0 || y == 0 || x == w - 1 || y == h - 1) edgeMost = Math.max(edgeMost, d[i]);
+            }
+        }
+        if(flows && edgeMost >= 1f) most = edgeMost;
+        float[] rims = new float[n];
+        for(int i = 0; i < n; i++) rims[i] = in[i] ? Mathf.clamp(1f - (d[i] - 0.5f) / Math.max(most - 0.5f, 0.5f)) : 1f;
+        // A channel between exactly two walls (a straight conduit, a bend): the rim as how far across from one wall to
+        // the other - a smooth field, 0 on one wall and 1 on the other, solved between them (as heat would spread).
+        // Straight, that is the same as the distance; round a bend it follows the curve, where the distance to the
+        // nearer wall left a crease from the inner corner to the outer one.
+        if(flows) across(in, rims, w, h);
+        // Softened a little: the distance has a crease along the middle of a corner, and a bend came out as a square
+        // block with a bevelled edge instead of a pipe that curves round (the maker: "the turn looks a bit odd").
+        rims = soften(rims, in, w, h, 4);
+
+        // which way the liquid runs: away from where it comes in (the open pixels on the back and side edges)
+        float[] way = null;
+        if(flows){
+            int[] steps = new int[n];
+            java.util.Arrays.fill(steps, -1);
+            IntQueue queue = new IntQueue();
+            for(int y = 0; y < h; y++){
+                for(int x = 0; x < w; x++){
+                    int i = y * w + x;
+                    if(in[i] && (x == 0 || y == 0 || y == h - 1)){
+                        steps[i] = 0;
+                        queue.addLast(i);
+                    }
+                }
+            }
+            while(queue.size > 0){
+                int i = queue.removeFirst(), x = i % w, y = i / w;
+                for(int k = 0; k < 4; k++){
+                    int px = x + (k == 0 ? 1 : k == 1 ? -1 : 0), py = y + (k == 2 ? 1 : k == 3 ? -1 : 0);
+                    if(px < 0 || py < 0 || px >= w || py >= h) continue;
+                    int j = py * w + px;
+                    if(!in[j] || steps[j] >= 0) continue;
+                    steps[j] = steps[i] + 1;
+                    queue.addLast(j);
+                }
+            }
+            way = new float[n * 2];
+            for(int y = 0; y < h; y++){
+                for(int x = 0; x < w; x++){
+                    int i = y * w + x;
+                    if(!in[i] || steps[i] < 0){
+                        way[i * 2] = 1f;
+                        continue;
+                    }
+                    float l = x > 0 && steps[i - 1] >= 0 ? steps[i - 1] : steps[i], r = x < w - 1 && steps[i + 1] >= 0 ? steps[i + 1] : steps[i];
+                    float b = y > 0 && steps[i - w] >= 0 ? steps[i - w] : steps[i], t = y < h - 1 && steps[i + w] >= 0 ? steps[i + w] : steps[i];
+                    float gx = r - l, gy = t - b, len = Mathf.len(gx, gy);
+                    if(len < 0.01f){
+                        gx = 1f;
+                        gy = 0f;
+                        len = 1f;
+                    }
+                    way[i * 2] = gx / len;
+                    way[i * 2 + 1] = gy / len;
+                }
+            }
+            // softened too (counted in steps across and along, the way turns all at once on the corner's diagonal),
+            // then made length one again
+            float[] wx = new float[n], wy = new float[n];
+            for(int i = 0; i < n; i++){
+                wx[i] = way[i * 2];
+                wy[i] = way[i * 2 + 1];
+            }
+            wx = soften(wx, in, w, h, 6);
+            wy = soften(wy, in, w, h, 6);
+            for(int i = 0; i < n; i++){
+                float len = Mathf.len(wx[i], wy[i]);
+                if(len < 0.01f){
+                    way[i * 2] = 1f;
+                    way[i * 2 + 1] = 0f;
+                }else{
+                    way[i * 2] = wx[i] / len;
+                    way[i * 2 + 1] = wy[i] / len;
+                }
+            }
+        }
+
+        // into the sheet, a row at a time (a pixel of room around each)
+        if(packX + w + 1 > sheetSize){
+            packX = 1;
+            packY += rowTall + 2;
+            rowTall = 0;
+        }
+        if(packY + h + 1 > sheetSize) return null;
+        int sx = packX, sy = packY;
+        packX += w + 2;
+        rowTall = Math.max(rowTall, h);
+        for(int y = 0; y < h; y++){
+            for(int x = 0; x < w; x++){
+                int i = y * w + x;
+                float a = Mathf.clamp(open[i]);
+                // the rim: 0 in the middle, 1 at the edge; closed pixels count as rim (so the slope across the rim is right)
+                float rim = rims[i];
+                float r = way == null ? (marked != null && marked[i] ? 1f : 0.5f) : way[i * 2] * 0.5f + 0.5f, g = way == null ? 0.5f : way[i * 2 + 1] * 0.5f + 0.5f;
+                // the sheet's rows go from the top down
+                sheet.set(sx + x, sy + (h - 1 - y), Color.rgba8888(r, g, rim, a));
+            }
+        }
+        // the ring of room around it: a copy of the picture's own edge. The shader reads one texel to each side for the
+        // slope of the rim; at the end of a conduit's channel (open right to the edge, going on into the next tile) it
+        // read the empty room there - a bright seam across the pipe at every tile.
+        for(int x = -1; x <= w; x++){
+            int cx = Mathf.clamp(x, 0, w - 1);
+            sheet.set(sx + x, sy - 1, sheet.get(sx + cx, sy));
+            sheet.set(sx + x, sy + h, sheet.get(sx + cx, sy + h - 1));
+        }
+        for(int y = 0; y < h; y++){
+            sheet.set(sx - 1, sy + y, sheet.get(sx, sy + y));
+            sheet.set(sx + w, sy + y, sheet.get(sx + w - 1, sy + y));
+        }
+        Shape s = new Shape();
+        s.sx = sx;
+        s.sy = sy;
+        s.pw = w;
+        s.ph = h;
+        s.w = w / 4f;
+        s.h = h / 4f;
+        return s;
+    }
+}

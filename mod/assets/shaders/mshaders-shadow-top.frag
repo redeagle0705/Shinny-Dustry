@@ -195,8 +195,25 @@ void main(){
                 float taller = texture2D(u_heights, nuv).b * MAX_HEIGHT - own - 0.05;
                 if(taller <= 0.0) continue;
                 // how far this point is from that tile (0 at the shared edge or corner)
-                float d = length(p - clamp(p, nb, nb + 1.0));
-                occl = max(occl, (1.0 - smoothstep(0.0, 0.5, d)) * min(0.35 + taller * 0.45, 1.0));
+                vec2 near = clamp(p, nb, nb + 1.0);
+                float d = length(p - near);
+                // A block not drawn as a full square darkens only where it really stands: by how much of it there is at
+                // the nearest point of that tile (blurred cover, from its outline). As a square, the empty cut corner of
+                // a launch pad and the open sides of a unit factory threw a dark band where nothing stands ("the ambient
+                // occlusion looks odd at unit factories and buildings with empty corners").
+                float cover = 1.0;
+                if(u_shaped > 0.5){
+                    vec4 nshape = texture2D(u_shapes, nuv) * 255.0;
+                    if(nshape.a > 7.0){
+                        float nsize = floor(nshape.a / 15.0 + 0.5), nwhere = floor(nshape.b + 0.5);
+                        vec2 ncorner = nb - vec2(floor(nwhere / 16.0), mod(nwhere, 16.0));
+                        // (read a quarter of a tile inside that tile: on its very edge the blurred cover is half even
+                        // where the block is solid, and its solid sides cast only half the darkness)
+                        vec2 inward = clamp(nb + 0.5 - near, vec2(-0.25), vec2(0.25));
+                        cover = outlineAt(nshape.rg, nsize, near + inward - ncorner).b;
+                    }
+                }
+                occl = max(occl, (1.0 - smoothstep(0.0, 0.5, d)) * min(0.35 + taller * 0.45, 1.0) * cover);
             }
         }
         occl *= 0.5 * u_ao;

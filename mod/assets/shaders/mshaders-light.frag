@@ -44,6 +44,10 @@ varying vec2 v_texCoords;
 const int MAX_TILES = 128;  // tiles walked at most towards one light (about 90 tiles of distance); beyond that nothing blocks
 const float OWN = 1.5;      // tiles
 const float WIDE = 2.8;     // mode 3: a light is "near" up to this many radii away
+// mode 3: only the first this many lights of a square (the strongest - Scene.pickLights) are walked to past the blocks;
+// the ones after are taken as open. The pass only says how much darker it gets far from all light, and with a square
+// reached by two hundred lights (a big lit base, zoomed out) walking to each of them took 20 ms and more a frame.
+const int NEAR_WALKED = 48;
 
 const float TALLEST = 3.0;  // tiles: the tallest a block can be (Heights.max)
 
@@ -293,6 +297,8 @@ void main(){
 
     for(int i = 0; i < MAX_LIGHTS; i++){
         if(i >= u_count) break;
+        // (mode 3: nothing tops a light at full - f is at most 1)
+        if(u_mode == 3 && most >= 1.0) break;
         vec4 l = u_lights[i];
         vec2 d = l.xy - world;
         float along = length(d);        // distance on the ground
@@ -310,6 +316,10 @@ void main(){
         }
         float rad = u_mode == 3 ? l.z * WIDE : l.z;
         if(dist >= rad) continue;
+        // mode 3 keeps the largest of the lights: one that could not top it even with nothing in its way is left out
+        // before the walk past the blocks - the same picture. (The list goes strongest first. In a big lit base, 1900
+        // lights 2.8 radii wide, every pixel walked to well over a hundred of them: 39 ms a frame.)
+        if(u_mode == 3 && (1.0 - smoothstep(0.7, WIDE, dist / l.z)) * smoothstep(0.0, 0.5, abs(l.w)) <= most) continue;
 
         // below zero: the light sits on a unit of that radius (Scene.pickLights) - nothing to do with blocks
         float code = u_colors[i].a;
@@ -319,12 +329,12 @@ void main(){
             vec2 behind = world - d / along * u_back;
             if(blockOn(floor((behind + 4.0) / 8.0)) < 0.5) from = behind;
         }
-        float open = reach(from, l.xy, code >= 1000.0 ? 1000.0 + high : max(code, 0.0));
+        float open = u_mode == 3 && i >= NEAR_WALKED ? 1.0 : reach(from, l.xy, code >= 1000.0 ? 1000.0 + high : max(code, 0.0));
         // the unit the light sits on or hangs under is not in the way of its own light: its radius
         float own = code >= 1000.0 ? floor((code - 1000.0) / 100.0) : (code < 0.0 ? -code : 0.0);
         // A light that does not hang in the air is taken to sit low, UNIT_LAMP up: a unit on the ground then shades all
         // the way behind it, and the light of a lamp a walker stands over gets out under its body, between its legs.
-        if(u_unitsOn > 0.5 && l.w >= 0.0 && open > 0.01) open *= mix(1.0, unitsOpen(world, l.xy, along, standing, high > 0.0 ? high : UNIT_LAMP, high > 0.0 ? 1.0 : 0.0, own, jitter), u_unitDepth);
+        if(u_unitsOn > 0.5 && l.w >= 0.0 && open > 0.01 && !(u_mode == 3 && i >= NEAR_WALKED)) open *= mix(1.0, unitsOpen(world, l.xy, along, standing, high > 0.0 ? high : UNIT_LAMP, high > 0.0 ? 1.0 : 0.0, own, jitter), u_unitDepth);
         vec3 c = u_colors[i].rgb;
         if(u_mode == 3){
             // full inside the lit circle, fading out to WIDE radii; weak lights count less; behind a block it is

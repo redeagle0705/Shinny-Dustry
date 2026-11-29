@@ -67,7 +67,12 @@ public class HitHeat{
     }
 
     private static void draw(){
-        if(hot.isEmpty()) return;
+        // (the clock runs on while nothing is hot: else the first hit after a quiet while was cooled by all of that
+        // while at once, and gone before it showed)
+        if(hot.isEmpty()){
+            lastTime = Time.time;
+            return;
+        }
         // cooling: by game time (stands still while paused), most of the heat gone in about six seconds
         float now = Time.time, dt = Math.max(now - lastTime, 0f);
         lastTime = now;
@@ -104,9 +109,9 @@ public class HitHeat{
                 // a turret in two: its base just under the head (the head covers it, as it covers the base itself),
                 // then the head - drawn together, the glow was added twice where the head lies on the base
                 Draw.z(Layer.turret - 0.4f);
-                glowOver(build, a, true);
+                glowOver(build, a, true, Layer.turret - 0.4f);
                 Draw.z(Layer.turretHeat + 0.1f);
-                glowOver(build, a, false);
+                glowOver(build, a, false, Layer.turretHeat + 0.1f);
                 // its moving parts too (barrels, plates - drawn by the game's part drawing, which sets its own colours:
                 // the tint did not take, "the moving parts don't get the hot colour"), through a shader that takes the
                 // colour from a uniform
@@ -182,12 +187,63 @@ public class HitHeat{
         });
     }
 
-    /** The colour of hot metal and its glow over a turret's base or its head (colour in c, how hot in a). */
-    private static void glowOver(mindustry.gen.Building build, float a, boolean base){
-        c.a = Math.min(a * 1.2f, 0.95f);
-        Draw.color(c);
-        if(base) SnowCover.drawTurretBase(build);
-        else SnowCover.drawTurretHead(build);
+    private static arc.graphics.gl.Shader mul;
+    private static boolean mulFailed;
+    /** What is on screen times the colour drawn (alpha left as it is). */
+    private static final Blending multiply = new Blending(Gl.dstColor, Gl.zero, Gl.zero, Gl.one);
+
+    /** A shader that takes only the shape of the sprite: white outside it, mixed towards u_col inside by u_col.a. */
+    private static arc.graphics.gl.Shader mulShader(){
+        if(mul == null && !mulFailed){
+            try{
+                mul = new arc.graphics.gl.Shader(Cutaway.VERT,
+                    "varying lowp vec4 v_color;\n" +
+                    "varying highp vec2 v_texCoords;\n" +
+                    "uniform highp sampler2D u_texture;\n" +
+                    "uniform vec4 u_col;\n" +
+                    "void main(){\n" +
+                    "    vec4 t = texture2D(u_texture, v_texCoords);\n" +
+                    "    if(t.a < 0.01) discard;\n" +
+                    "    gl_FragColor = vec4(mix(vec3(1.0), u_col.rgb, u_col.a * t.a), 1.0);\n" +
+                    "}\n");
+            }catch(Throwable t){
+                mulFailed = true;
+                arc.util.Log.err("[mshaders] hot colour over turrets laid on as before", t);
+            }
+        }
+        return mul;
+    }
+
+    /**
+     * The colour of hot metal and its glow over a turret's base or its head (colour in c, how hot in a).
+     * The colour multiplies what is there instead of being laid over it: those are drawn after their normal-map
+     * shading (Scene.shapePass, headPass), and laid over at up to 95% the hot colour hid that shading - a hot turret
+     * went flat (the maker: "the hit heat seems to make the normal map disappear"). Multiplied, the light and dark
+     * faces stay, in the colour of hot metal; the glow added after brightens them.
+     */
+    private static void glowOver(mindustry.gen.Building build, float a, boolean base, float z){
+        arc.graphics.gl.Shader s = mulShader();
+        if(s != null){
+            // a hotter colour than laid over (multiplying only darkens: the glow brings the brightness back)
+            float r = Math.min(c.r * 1.25f, 1f), g = Math.min(c.g * 1.25f + 0.05f, 1f), bl = Math.min(c.b * 1.25f + 0.03f, 1f), k = Math.min(a * 1.1f, 0.9f);
+            Draw.draw(z, () -> {
+                Draw.flush();
+                Draw.shader(s);
+                s.bind();
+                s.setUniformf("u_col", r, g, bl, k);
+                if(base) SnowCover.drawTurretBase(build);
+                else SnowCover.drawTurretHead(build);
+                Draw.blend(multiply);
+                Draw.flush();
+                Draw.blend();
+                Draw.shader();
+            });
+        }else{
+            c.a = Math.min(a * 1.2f, 0.95f);
+            Draw.color(c);
+            if(base) SnowCover.drawTurretBase(build);
+            else SnowCover.drawTurretHead(build);
+        }
         Draw.blend(Blending.additive);
         c.a = a * 0.5f;
         Draw.color(c);

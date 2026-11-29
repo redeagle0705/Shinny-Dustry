@@ -529,6 +529,8 @@ class PreviewWorld{
             Builder b = new Builder();
             // (a made map brings no entities of its own and takes none away: the last one's units, shots, weather and
             // puddles were left over - snow falling on the next preview)
+            // (and a fresh game state: the last scene's cores were still the team's)
+            Vars.logic.reset();
             Groups.clear();
             Vars.world.loadGenerator(size, size, tiles -> {
                 b.tiles = tiles;
@@ -551,10 +553,17 @@ class PreviewWorld{
             rules.lighting = g.dark;
             if(g.dark) rules.ambientLight.set(0.01f, 0.01f, 0.04f, 0.92f);
             rules.waves = false;
+            // (no core, so no room for units: every unit of ours fell dead the moment it was made)
+            rules.unitCap = 1000;
             Vars.state.rules = rules;
+            // (a menu play may have set the player aside: back to our team)
+            Vars.player.team(Team.sharded);
             g.build.get(b);
             if(g.weather != null) g.weather.create(1f, 60f * 60f * 60f).opacity(1f);
+            // (the units of the worlds before out of the physics' waiting list - MenuWorld.dropGhosts)
+            MenuWorld.dropGhosts();
             current = g;
+            MenuSkit.current = null;
             setCursor(g);
             return true;
         }catch(Throwable t){

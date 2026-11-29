@@ -51,6 +51,9 @@ public class SnowCover{
     static final int warmKept = 16;
     private static final float[] warm = new float[warmKept * 4];
     private static int warmCount;
+    /** The places the ground was told of last frame (keys of spots), and this frame. */
+    private static final IntSeq shown = new IntSeq();
+    private static final int[] warmKeys = new int[warmKept];
 
     /**
      * Where beams have melted the snow on the ground ("let lasers like the meltdown clear it too"): a picture of the map,
@@ -242,6 +245,11 @@ public class SnowCover{
         meltMap = meltA.getTexture();
     }
 
+
+    /** Whether snow or spores lie on the blocks (as of the last frame): their cover is laid over the blocks then. */
+    static boolean covering(){
+        return ShaderMod.inWorld() && (amount > 0.01f || sporeAmount > 0.01f);
+    }
 
     /** Sets u_warm and the melt map for the ground's layer. */
     static void applyGround(Shader s){
@@ -440,6 +448,7 @@ public class SnowCover{
         }catch(Throwable t){
             Log.err("[mshaders] snow melted by beams unavailable", t);
         }
+        Events.run(Trigger.update, SnowCover::makeWholePipes);
         Events.run(Trigger.preDraw, SnowCover::updateMelt);
         Events.run(Trigger.draw, SnowCover::draw);
         Events.on(WorldLoadEvent.class, e -> {
@@ -603,22 +612,46 @@ public class SnowCover{
             float g = insulated(b.block) ? 0f : groundThaw(b);
             if(g > 0.01f) ground.put(b.pos(), g);
         }
+        // The places the ground's layer is told of (warmKept at most): first those it was told of last frame, while they
+        // are still thawed and in view, then the most thawed of the rest. Chosen afresh each frame, with more places than
+        // room (a wall heated by hits beside every turret), which of them made it changed from frame to frame as the
+        // walls warmed and cooled - and the rings round the turrets blinked ("the snow under the duos flickers").
         warmCount = 0;
-        for(int k = 0; k < warmKept; k++){
+        // (but one far below a place not told of yet - half of it - gives way: a newly hot place is not kept out by an
+        // old one cooling)
+        float newBest = 0f;
+        for(var e : spots){
+            float[] v = e.value;
+            if(shown.contains(e.key) || !view.overlaps(v[0] - v[2], v[1] - v[2], v[2] * 2f, v[2] * 2f)) continue;
+            newBest = Math.max(newBest, v[3] * v[2]);
+        }
+        for(int i = 0; i < shown.size && warmCount < warmKept; i++){
+            float[] v = spots.get(shown.get(i));
+            if(v == null || v[3] <= 0.02f || !view.overlaps(v[0] - v[2], v[1] - v[2], v[2] * 2f, v[2] * 2f)) continue;
+            if(v[3] * v[2] < newBest * 0.5f) continue;
+            System.arraycopy(v, 0, warm, warmCount * 4, 4);
+            warmKeys[warmCount++] = shown.get(i);
+        }
+        while(warmCount < warmKept){
             float[] best = null;
+            int bestKey = 0;
             float bestScore = 0.02f;
             for(var e : spots){
                 float[] v = e.value;
                 if(v[3] * v[2] <= bestScore * 20f || !view.overlaps(v[0] - v[2], v[1] - v[2], v[2] * 2f, v[2] * 2f)) continue;
                 boolean taken = false;
-                for(int j = 0; j < warmCount; j++) if(warm[j * 4] == v[0] && warm[j * 4 + 1] == v[1]) taken = true;
+                for(int j = 0; j < warmCount; j++) if(warmKeys[j] == e.key) taken = true;
                 if(taken) continue;
                 best = v;
+                bestKey = e.key;
                 bestScore = v[3] * v[2] / 20f;
             }
             if(best == null) break;
-            System.arraycopy(best, 0, warm, warmCount++ * 4, 4);
+            System.arraycopy(best, 0, warm, warmCount * 4, 4);
+            warmKeys[warmCount++] = bestKey;
         }
+        shown.clear();
+        for(int j = 0; j < warmCount; j++) shown.add(warmKeys[j]);
         // (just after the shading of the blocks with normal maps, Scene.shapePass: under it, the snow was lost)
         float z = Draw.z();
         Draw.draw(Layer.turret - 0.9f, drawAll);
@@ -1183,9 +1216,88 @@ public class SnowCover{
             tops = duct.topRegions; bits = d.blendbits; sx = d.xscl; sy = d.yscl;
         }else return false;
         if(tops == null || bits < 0 || bits >= tops.length || tops[bits] == null || !tops[bits].found()) return false;
-        usePage(tops[bits]);
-        Draw.rect(tops[bits], b.x, b.y, Vars.tilesize * sx, Vars.tilesize * sy, b.rotation * 90f);
+        // A conduit: its channel too (the bottom, Conduit.botRegions). The top alone is open over the glass, so snow
+        // lay only on the frame round it - "snow only on the top part" (the maker: "either none on it or all of it
+        // covered"). Now the whole pipe takes the cover, glass and all: one picture of the bottom with the top over it
+        // (wholePipe). (Bottom and top drawn one after the other, the frame over the channel got the cover twice - and
+        // a hot pipe's frame twice the glow.)
+        TextureRegion whole = b.block instanceof mindustry.world.blocks.liquid.Conduit conduit ? wholePipe(conduit, bits) : null;
+        TextureRegion pic = whole != null ? whole : tops[bits];
+        usePage(pic);
+        Draw.rect(pic, b.x, b.y, Vars.tilesize * sx, Vars.tilesize * sy, b.rotation * 90f);
         return true;
+    }
+
+    /** Each conduit's pictures of its whole pipe (bottom with the top over it), by its shape (blendbits); empty: it has none. */
+    private static final ObjectMap<Block, TextureRegion[]> wholePipes = new ObjectMap<>();
+    private static final Seq<FrameBuffer> pipeBuffers = new Seq<>();
+
+    private static boolean wholePipesMade;
+
+    /**
+     * That conduit's bottom with its top drawn over it, as one picture a tile wide (made once for every conduit, on
+     * the first update in a world: makeWholePipes). Null where there is none - the top alone is drawn then.
+     */
+    private static TextureRegion wholePipe(mindustry.world.blocks.liquid.Conduit conduit, int bits){
+        TextureRegion[] got = wholePipes.get(conduit);
+        return got != null && bits < got.length ? got[bits] : null;
+    }
+
+    /** Makes the whole-pipe pictures of every conduit (outside the drawing: nothing of a pass to put back). */
+    private static void makeWholePipes(){
+        if(wholePipesMade || Core.app.isHeadless() || Vars.content == null || Core.atlas == null) return;
+        wholePipesMade = true;
+        for(Block block : Vars.content.blocks()){
+            if(block instanceof mindustry.world.blocks.liquid.Conduit conduit) wholePipes.put(conduit, makeWholePipes(conduit));
+        }
+    }
+
+    private static TextureRegion[] makeWholePipes(mindustry.world.blocks.liquid.Conduit conduit){
+        TextureRegion[] tops = conduit.topRegions, bottoms = conduit.botRegions;
+        if(tops == null || bottoms == null) return new TextureRegion[0];
+        int n = Math.min(tops.length, bottoms.length), px = Vars.tilesize * 4;
+        if(n == 0) return new TextureRegion[0];
+        TextureRegion[] out = new TextureRegion[n];
+        Draw.flush();
+        Mat projBefore = new Mat(Draw.proj());
+        FrameBuffer buffer = null;
+        try{
+            buffer = new FrameBuffer(px * n, px);
+            buffer.getTexture().setFilter(Texture.TextureFilter.nearest);
+            buffer.begin(Color.clear);
+            try{
+                Draw.proj(new Mat().setOrtho(0f, 0f, px * n, px));
+                Draw.color();
+                Draw.mixcol();
+                Draw.blend(Blending.normal);
+                for(int i = 0; i < n; i++){
+                    float cx = px * i + px / 2f, cy = px / 2f;
+                    if(bottoms[i] != null && bottoms[i].found()) Draw.rect(bottoms[i], cx, cy, bottoms[i].width, bottoms[i].height);
+                    if(tops[i] != null && tops[i].found()) Draw.rect(tops[i], cx, cy, px, px);
+                }
+                Draw.flush();
+            }finally{
+                buffer.end();
+            }
+            pipeBuffers.add(buffer);
+            for(int i = 0; i < n; i++){
+                if(tops[i] == null || !tops[i].found()) continue;
+                // (a buffer's rows go from the bottom up: turned over to stand as the sprite does)
+                TextureRegion r = new TextureRegion(buffer.getTexture(), px * i, 0, px, px);
+                r.flip(false, true);
+                out[i] = r;
+            }
+        }catch(Throwable t){
+            Log.err("[mshaders] whole pipe of " + conduit.name + " not made: cover on its top only", t);
+            if(buffer != null && !pipeBuffers.contains(buffer)) buffer.dispose();
+            out = new TextureRegion[0];
+        }finally{
+            Draw.blend();
+            Draw.proj(projBefore);
+            Draw.color();
+            Draw.mixcol();
+        }
+        return out;
     }
 
     private static final java.nio.IntBuffer viewport =arc.util.Buffers.newIntBuffer(16);

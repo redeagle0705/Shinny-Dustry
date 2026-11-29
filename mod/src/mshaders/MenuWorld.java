@@ -79,11 +79,95 @@ class MenuWorld{
             this.rest = rest;
         }
 
+        /** A play made in code (MenuSkit) instead of a save: its map and its script; and how many tiles wide the view is (0: by the zoom). */
+        arc.func.Prov<MenuSkit.Skit> skit;
+        float viewTiles;
+
+        /** A play: the camera still at that tile, that many tiles across the screen, for that many seconds. */
+        Scene(String name, arc.func.Prov<MenuSkit.Skit> skit, float x, float y, float viewTiles, float seconds){
+            this(name, -1f, null, x, y, 3f, x, y, 3f, 0f, seconds, 0f);
+            this.skit = skit;
+            this.viewTiles = viewTiles;
+            warm = 0f;
+            live = true;
+        }
+
         float length(){
             // (test kit: a short round, to see the next scene come in)
             int test = Core.settings.getInt("mshaders-test-menuround", -1);
             if(test > 0) return test;
+            // (a play may end itself sooner: when its moment is over - a wall broken, the last enemy down)
+            if(skit != null && MenuSkit.current != null && MenuSkit.current.endAt > 0f) return Math.min(MenuSkit.current.endAt, hold + move + rest);
             return hold + move + rest;
+        }
+
+        /** A sector of the player's own campaign, read from its save as it is (null: a scene of the mod's). */
+        mindustry.type.Sector sector;
+
+        /**
+         * One of the player's own sectors ("load the msav of the users' own campaigns - the camera the same; then they
+         * can play tricks on their own main menu"): the way found from its base, and dusk if it is saved in the dark.
+         */
+        Scene(mindustry.type.Sector sector){
+            // (a name of its own: the mod has copies of the maker's sectors under their bare names - "serpulo-97")
+            this("own-" + sector.planet.name + "-" + sector.id);
+            this.sector = sector;
+            live = true;
+        }
+
+        boolean available(){
+            if(skit != null) return true;
+            if(sector != null) return sector.hasSave() && sector.save != null && sector.save.file.exists() && !bad.contains(file);
+            return sceneFile(this) != null;
+        }
+    }
+
+    /** The player's sectors that could not be loaded (a mod gone, a save broken): not tried again this session. */
+    private static final ObjectSet<String> bad = new ObjectSet<>();
+
+    /** The scenes to choose from now: the mod's, and the player's own sectors with a base (setting). */
+    private static Seq<Scene> allScenes(){
+        Seq<Scene> all = new Seq<>(scenes);
+        if(Core.settings.getBool(ShaderMod.menuOwnSectors, true)){
+            try{
+                for(var planet : Vars.content.planets()){
+                    for(var sector : planet.sectors){
+                        if(sector.hasBase()){
+                            Scene s = new Scene(sector);
+                            if(s.available()) all.add(s);
+                        }
+                    }
+                }
+            }catch(Throwable t){
+                Log.err("[mshaders] the player's sectors cannot be listed for the menu", t);
+            }
+        }
+        return all;
+    }
+
+    /**
+     * How a sector's save is read for the menu: as the game reads any save, except that just before the world is
+     * announced as loaded the save's link to its sector is cut. A save of the campaign names its sector (in its rules),
+     * and as long as it does, the game takes what is loaded for that sector - its events would book "time passed" and
+     * damage against it, fill its records. The sector itself is never touched; the file is only read.
+     */
+    static class Unlinked implements mindustry.world.WorldContext{
+        final mindustry.world.WorldContext base = Vars.world.context;
+
+        @Override public mindustry.world.Tile tile(int index){ return base.tile(index); }
+        @Override public void resize(int width, int height){ base.resize(width, height); }
+        @Override public mindustry.world.Tile create(int x, int y, int floor, int overlay, int wall){ return base.create(x, y, floor, overlay, wall); }
+        @Override public boolean isGenerating(){ return base.isGenerating(); }
+        @Override public void begin(){ base.begin(); }
+        @Override public void onReadBuilding(){ base.onReadBuilding(); }
+        @Override public void onReadTileData(){ base.onReadTileData(); }
+        @Override public mindustry.type.Sector getSector(){ return null; }
+        @Override public boolean isMap(){ return base.isMap(); }
+
+        @Override
+        public void end(){
+            Vars.state.rules.sector = null;
+            base.end();
         }
     }
 
@@ -101,7 +185,21 @@ class MenuWorld{
         // ("the craters: fixed at 124,144, from the closest zoom slowly out" - -1 = as close as the game lets one zoom)
         new Scene("serpulo-219", 73f, null, 124f, 144f, -1f, 124f, 144f, 2.5f, 2f, 32f, 4f).at(73f).live(),
         new Scene("serpulo-41").live(),
-        new Scene("engage", 0f, "rain", 291f, 244f, 4.5f, 405f, 105f, 1.6f, 5f, 28f, 6f).live()
+        new Scene("engage", 0f, "rain", 291f, 244f, 4.5f, 405f, 105f, 1.6f, 5f, 28f, 6f).live(),
+        // plays made in code, after Factorio's menus ("an alpha shooting crawlers walks right; a toxopid comes out of
+        // the right, firing, and the alpha legs it to the left")
+        new Scene("ambush", MenuSkit.Ambush::new, 48f, 24f, 60f, 18f).at(45f),
+        // (and the ones the maker picked from a list: "all good but the sea chase")
+        new Scene("build", MenuPlays.Build::new, 48f, 24f, 60f, 28f).at(45f),
+        new Scene("wave", MenuPlays.Wave::new, 48f, 24f, 60f, 27f).at(45f),
+        new Scene("mine", MenuPlays.Mine::new, 48f, 24f, 60f, 18f).at(45f),
+        new Scene("launch", MenuPlays.Launch::new, 48f, 24f, 60f, 26f).at(45f),
+        new Scene("patrol", MenuPlays.Patrol::new, 48f, 24f, 60f, 26f).at(45f),
+        // (two more of the maker's: "a crawler blows the reactor's coolant pipe", "daggers and a meltdown's cooldown")
+        new Scene("reactor", MenuPlays.Reactor::new, 48f, 24f, 60f, 24f).at(45f),
+        new Scene("meltdown", MenuPlays.Meltdown::new, 48f, 24f, 60f, 22f).at(45f),
+        // (and a friend's: "an impact reactor about to go off, on an eclipse?" - the maker: "it goes with it")
+        new Scene("impact", MenuPlays.Impact::new, 48f, 24f, 60f, 26f).at(45f)
     };
     /** Without a scene: a built-in map. */
     static final String mapName = "archipelago";
@@ -110,7 +208,6 @@ class MenuWorld{
     private static Scene scene;
     /** The round of the scene shown is over and the next is being loaded: black meanwhile. */
     private static boolean switching;
-    private static int sceneIndex = -1;
     private static float startTime;
     /** Whether the loaded scene has been drawn yet: its time starts at the first frame drawn, not at the load. */
     private static boolean started;
@@ -227,6 +324,7 @@ class MenuWorld{
                 }
                 Core.app.post(MenuWorld::load);
             }else{
+                dropGhosts();
                 loaded = false;
                 PreviewWorld.current = null;
                 quiet(false);
@@ -242,6 +340,43 @@ class MenuWorld{
         });
         // (not now, while the game is still starting: the first scene, loaded then, came out wrong - "the first one is
         // odd, from the second on it's fine"; it is loaded when the menu's background is first drawn - Background)
+    }
+
+    private static java.lang.reflect.Field pendingField, pendingEntity;
+    private static boolean ghostsFailed;
+
+    /**
+     * A game is starting: the units of the scenes behind the menu are taken out of the game's unit physics, where they
+     * were still waiting to be given a body.
+     * A unit put into the world (UnitComp.add) is handed to Vars.unitPhysics at once, whatever the state, and waits in
+     * its list pendingAdds until the physics next runs - which it does only while a game is played (AsyncCore.begin).
+     * The game never needs to think of this: outside a game no units are made. The scenes make hundreds. Resetting the
+     * physics (a new map) empties its other lists but not that one, so in the first frame of the next game every unit
+     * of every scene shown got a body in the new map's physics - and, known to no unit, was never taken out again:
+     * invisible bodies where the scenes' units had stood, pushing the game's own units aside ("the pushing of air and
+     * ground units seems to be left over" - measured: 94 bodies of no unit after the engage scene).
+     * Only the ones whose unit is not in the world are dropped; the game's own units of the new map stay.
+     */
+    static void dropGhosts(){
+        if(ghostsFailed || Vars.unitPhysics == null) return;
+        try{
+            if(pendingField == null){
+                pendingField = mindustry.async.PhysicsProcess.class.getDeclaredField("pendingAdds");
+                pendingField.setAccessible(true);
+                pendingEntity = Class.forName("mindustry.async.PhysicsProcess$PhysicRef").getDeclaredField("entity");
+                pendingEntity.setAccessible(true);
+            }
+            Seq<?> pending = (Seq<?>)pendingField.get(Vars.unitPhysics);
+            int before = pending.size;
+            for(int i = pending.size - 1; i >= 0; i--){
+                var unit = (mindustry.gen.Unit)pendingEntity.get(pending.get(i));
+                if(unit == null || mindustry.gen.Groups.unit.getByID(unit.id) != unit) pending.remove(i);
+            }
+            if(before != pending.size) Log.debug("[mshaders] @ unit(s) of the menu scenes taken out of the unit physics", before - pending.size);
+        }catch(Throwable t){
+            ghostsFailed = true;
+            Log.err("[mshaders] the menu scenes' units could not be taken out of the unit physics", t);
+        }
     }
 
     /** Asked by the background once it is drawn and nothing is loaded: the scene, in the next frame. */
@@ -263,42 +398,61 @@ class MenuWorld{
         return f.exists() ? f : null;
     }
 
-    private static final IntSeq bag = new IntSeq();
+    /**
+     * The names of the scenes left in each bag (the last is drawn next): the maps (the mod's saves and the player's own
+     * sectors) and the plays; and the scene shown last.
+     */
+    private static final Seq<String> bag = new Seq<>(), playBag = new Seq<>();
+    private static String lastShown;
+    private static final java.util.Random coin = new java.util.Random();
 
-    /** The next scene out of the bag; a new shuffled bag when it is empty (not starting with the one just shown). */
-    private static int nextFromBag(){
+    /**
+     * The next scene: a coin toss between a map and a play (the maker: "half the campaign, half the plays - there are
+     * too many campaigns"), then the next out of that bag. Null if there is none to show.
+     */
+    private static Scene nextFromBag(){
+        Seq<Scene> all = allScenes();
+        Seq<Scene> maps = all.select(s -> s.skit == null), plays = all.select(s -> s.skit != null);
+        if(lastShown == null) lastShown = Core.settings.getString(bagKey + "-last", "");
+        boolean play = maps.isEmpty() || (!plays.isEmpty() && coin.nextBoolean());
+        return play ? nextFromBag(plays, playBag, bagKey + "-plays") : nextFromBag(maps, bag, bagKey);
+    }
+
+    /**
+     * The next scene out of that bag; a new shuffled bag when it is empty (not starting with the one just shown). Null if
+     * there is none to show. By name: the list changes as the player's campaign does (a sector taken, one lost).
+     */
+    private static Scene nextFromBag(Seq<Scene> all, Seq<String> bag, String bagKey){
         // (the bag is kept in the settings: the menu is mostly seen once per start of the game, and a bag that began
         // anew each start was a coin toss each time - with the game's own random numbers, seeded the same way at every
         // start, the same side every time: "why does only 27 come again and again?")
+        if(all.isEmpty()) return null;
         if(bag.isEmpty()){
-            String kept = Core.settings.getString(bagKey, "");
-            for(String s : kept.split(",")){
-                if(s.isEmpty()) continue;
-                try{
-                    int k = Integer.parseInt(s);
-                    if(k >= 0 && k < scenes.length && !bag.contains(k)) bag.add(k);
-                }catch(NumberFormatException ignored){}
+            for(String s : Core.settings.getString(bagKey, "").split(",")){
+                if(!s.isEmpty() && !bag.contains(s)) bag.add(s);
             }
-            int last = Core.settings.getInt(bagKey + "-last", sceneIndex);
-            if(sceneIndex < 0) sceneIndex = last;
         }
-        if(bag.isEmpty()){
-            for(int i = 0; i < scenes.length; i++) bag.add(i);
-            var random = new java.util.Random();
-            for(int i = bag.size - 1; i > 0; i--) bag.swap(i, random.nextInt(i + 1));
-            // (the last of one bag and the first of the next could be the same: the same scene twice in a row)
-            if(bag.size > 1 && bag.peek() == sceneIndex) bag.swap(bag.size - 1, 0);
+        Scene next = null;
+        // (names no longer in the list - a sector given up, the setting switched off - are dropped as they come)
+        while(next == null){
+            if(bag.isEmpty()){
+                for(Scene s : all) bag.add(s.file);
+                var random = new java.util.Random();
+                for(int i = bag.size - 1; i > 0; i--) bag.swap(i, random.nextInt(i + 1));
+                // (the last of one bag and the first of the next could be the same: the same scene twice in a row)
+                if(bag.size > 1 && bag.peek().equals(lastShown)) bag.swap(bag.size - 1, 0);
+            }
+            String name = bag.pop();
+            next = all.find(s -> s.file.equals(name));
         }
-        int k = bag.pop();
-        StringBuilder rest = new StringBuilder();
-        for(int i = 0; i < bag.size; i++) rest.append(i > 0 ? "," : "").append(bag.get(i));
-        Core.settings.put(bagKey, rest.toString());
-        Core.settings.put(bagKey + "-last", k);
-        return k;
+        lastShown = next.file;
+        Core.settings.put(bagKey, bag.toString(","));
+        Core.settings.put(MenuWorld.bagKey + "-last", lastShown);
+        return next;
     }
 
-    // (by how many scenes there are: a bag kept from another list of scenes would name the wrong ones)
-    private static final String bagKey = "mshaders-menu-bag-" + scenes.length;
+    // (names, not places in a list - a new name for the key: the old bags held numbers)
+    private static final String bagKey = "mshaders-menu-bag-named";
 
     /**
      * The scene is held, but a conveyor's moving surface is drawn by the clock (Conveyor.ConveyorBuild.draw: the frame
@@ -380,6 +534,56 @@ class MenuWorld{
             }
         }
         float bx = b < 0 ? ax : (b % cw) * cell + cell / 2f, by = b < 0 ? ay : (b / cw) * cell + cell / 2f;
+        float total = 0f;
+        for(float m : mass) total += m;
+        // Nothing built, or all of it in one place (the far end close by, or none): no journey across - the camera stays
+        // over the base and draws back from it, slowly (the maker: "where there are no buildings, or they are all on one
+        // side, just zoom out there"). With nothing built at all, over the middle of the map (the busiest cell of an
+        // empty map was its corner).
+        if(total <= 0f || b < 0 || Mathf.dst(ax, ay, bx, by) < 40f){
+            float cx = w / 2f, cy = h / 2f;
+            if(total > 0f){
+                // the middle of the building round the busiest place (20 tiles each way)
+                float sx = 0f, sy = 0f, sm = 0f;
+                for(int i = 0; i < mass.length; i++){
+                    if(mass[i] <= 0f) continue;
+                    float x = (i % cw) * cell + cell / 2f, y = (i / cw) * cell + cell / 2f;
+                    if(Mathf.dst(x, y, ax, ay) > 20f) continue;
+                    sx += x * mass[i];
+                    sy += y * mass[i];
+                    sm += mass[i];
+                }
+                cx = sm > 0f ? sx / sm : ax;
+                cy = sm > 0f ? sy / sm : ay;
+            }
+            // drawn back, the view still within the map (beyond it, the dark of the map's edge showed): not as far out as
+            // that, and the middle moved in from the edge as far as needed
+            float sw = Core.graphics.getWidth(), sh = Core.graphics.getHeight();
+            float out = Math.max(2.2f, Math.max(sw / (w * Vars.tilesize), sh / (h * Vars.tilesize)) * 1.05f);
+            float halfW = sw / out / 2f / Vars.tilesize, halfH = sh / out / 2f / Vars.tilesize;
+            cx = w > halfW * 2f ? Mathf.clamp(cx, halfW, w - halfW) : w / 2f;
+            cy = h > halfH * 2f ? Mathf.clamp(cy, halfH, h - halfH) : h / 2f;
+            s.fromX = s.toX = cx;
+            s.fromY = s.toY = cy;
+            s.fromZoom = Math.max(3.5f, out);
+            s.toZoom = out;
+            s.move = 14f;
+            Log.info("[mshaders] menu scene @: camera over @,@, drawing back (@)", s.file, (int)cx, (int)cy, total <= 0f ? "nothing built" : "built in one place");
+            return;
+        }
+        // (the journey too kept within the map, on a small one: no nearer than to fit it, the ends moved in from the edge)
+        float tsw = Core.graphics.getWidth(), tsh = Core.graphics.getHeight();
+        float near = Math.max(3.5f, Math.max(tsw / (w * Vars.tilesize), tsh / (h * Vars.tilesize)) * 1.05f);
+        float hw = tsw / near / 2f / Vars.tilesize, hh = tsh / near / 2f / Vars.tilesize;
+        if(w > hw * 2f){
+            ax = Mathf.clamp(ax, hw, w - hw);
+            bx = Mathf.clamp(bx, hw, w - hw);
+        }
+        if(h > hh * 2f){
+            ay = Mathf.clamp(ay, hh, h - hh);
+            by = Mathf.clamp(by, hh, h - hh);
+        }
+        s.fromZoom = s.toZoom = near;
         s.fromX = ax;
         s.fromY = ay;
         s.toX = bx;
@@ -398,20 +602,41 @@ class MenuWorld{
             scene = null;
             snowy = false;
             PreviewWorld.current = null;
+            MenuSkit.current = null;
+            // (test kit: that scene first - the mod's in their order, then the player's sectors)
             int forced = Core.settings.getInt("mshaders-test-menuscene", -1);
-            for(int i = 0; i < scenes.length * 2 && scene == null; i++){
-                int k = forced >= 0 && forced < scenes.length && i == 0 ? forced : nextFromBag();
-                if(sceneFile(scenes[k]) != null){
-                    sceneIndex = k;
-                    scene = scenes[k];
-                }
+            Seq<Scene> all = forced >= 0 ? allScenes() : null;
+            if(all != null && forced < all.size) scene = all.get(forced);
+            for(int i = 0; i < 64 && (scene == null || !scene.available()); i++){
+                scene = nextFromBag();
+                if(scene == null) break;
             }
+            if(scene != null && !scene.available()) scene = null;
             if(scene != null){
                 selfLoading = true;
                 try{
-                    SaveIO.load(sceneFile(scene));
+                    if(scene.skit != null){
+                        // (where the screen will end, before its units are placed beyond it)
+                        MenuSkit.view(scene.viewTiles, scene.fromX * Vars.tilesize);
+                        if(!MenuSkit.load(scene.skit.get())) throw new RuntimeException("the play " + scene.file + " could not be made");
+                    }else if(scene.sector != null){
+                        // the player's own sector: its save only read, its link to the sector cut (Unlinked)
+                        SaveIO.load(scene.sector.save.file, new Unlinked());
+                        // (saved in the dark - a campaign night, a dark sector: at dusk, as the mod's own dark ones)
+                        if(Vars.state.rules.lighting && Vars.state.rules.ambientLight.a > 0.5f) scene.at(73f);
+                    }else{
+                        SaveIO.load(sceneFile(scene));
+                    }
                 }finally{
                     selfLoading = false;
+                }
+                // (a save remembers which kind of unit the player was steering, and the game's SaveLoadEvent - fired
+                // inside SaveIO.load - then hands the player one of the scene's units of that kind: it stood still,
+                // its AI taken. Given back, and nothing remembered)
+                if(Vars.control != null && Vars.control.input != null) Vars.control.input.controlledType = null;
+                if(Vars.player != null && Vars.player.unit() != null && !Vars.player.unit().spawnedByCore){
+                    Vars.player.unit().resetController();
+                    Vars.player.clearUnit();
                 }
                 // (a scene is never a sector of the campaign: taken for one, the game would keep its state as that
                 // sector's - the saves are written without, this is only in case)
@@ -426,6 +651,9 @@ class MenuWorld{
                 // buildings are gone")
                 Vars.state.rules.fog = false;
                 Vars.state.rules.staticFog = false;
+                // no tutorial goals: their text and markers were drawn over the menu (a sector of the campaign keeps them)
+                Vars.state.rules.objectives.clear();
+                Vars.state.markers.clear();
                 if(scene.weather != null){
                     var weather = Vars.content.getByName(mindustry.ctype.ContentType.weather, scene.weather);
                     if(weather instanceof mindustry.type.Weather w){
@@ -455,6 +683,9 @@ class MenuWorld{
             }
             // (loading puts the game in no other state; make sure it is still the menu)
             if(!Vars.state.isMenu()) Vars.state.set(State.menu);
+            // the units of the scenes before (their worlds gone) out of the physics' waiting list too: physics never
+            // runs in the menu, and kept there they held every old scene's units in memory while the menu stayed open
+            dropGhosts();
             forgetView();
             loaded = true;
             started = false;
@@ -464,8 +695,15 @@ class MenuWorld{
             startTime = Time.globalTime;
             Log.info("[mshaders] menu scene loaded: @", scene != null ? scene.file : mapName);
         }catch(Throwable t){
-            failed = true;
             loaded = false;
+            if(scene != null && scene.sector != null){
+                // (one of the player's sectors - a mod it needs gone, a save the game cannot read: left out, the next one)
+                bad.add(scene.file);
+                Log.err("[mshaders] the sector " + scene.file + " cannot be shown behind the menu, left out", t);
+                ask();
+                return;
+            }
+            failed = true;
             Log.err("[mshaders] the menu scene cannot be loaded, the game's own background stays", t);
         }
     }
@@ -748,6 +986,11 @@ class MenuWorld{
                     float from = scene.fromZoom < 0f ? Vars.renderer.maxScale() : scene.fromZoom;
                     float to = scene.toZoom < 0f ? Vars.renderer.maxScale() : scene.toZoom;
                     zoom = from * (float)Math.pow(to / from, z);
+                    // (a play: as many tiles across whatever the screen - its units come in and go out at its edges)
+                    // (and never taller than its map, in a tall window)
+                    // (in a small window the menu's buttons take more of it: further out, so that beside them there is
+                    // still room for the play - the maker: "in a small screen, zoom out a little")
+                    if(scene.viewTiles > 0f) zoom = MenuSkit.view(scene.viewTiles, Core.camera.position.x);
                     fade = Math.max(1f - Mathf.clamp(t / 0.8f), Mathf.clamp((t - (len - 0.8f)) / 0.8f));
                 }else{
                     // drifting slowly over the middle of the map, a long slow loop
@@ -783,7 +1026,8 @@ class MenuWorld{
                 }
                 boolean living = scene != null && scene.live;
                 if(living){
-                    // a living scene: a frame of the world, then drawn as it is now
+                    // a living scene: a frame of the world, then drawn as it is now (a play: its script first)
+                    if(scene.skit != null) MenuSkit.update(t);
                     live();
                     Vars.renderer.draw();
                 }else{

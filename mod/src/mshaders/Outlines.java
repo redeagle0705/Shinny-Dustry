@@ -360,7 +360,8 @@ public class Outlines{
         int count = made.size;
         // The sprites of the mod itself go into the game's own sprite texture, where there is room (fit). Those of a
         // watched folder do not: they are read again and again while the game runs.
-        if(!every){
+        // (test: -Dmshaders.nofit=true keeps them all in their own texture, to see that one)
+        if(!every && !Boolean.getBoolean("mshaders.nofit")){
             try{
                 int fitted = fit(made, targets);
                 Log.info("[mshaders] @ of @ outlined sprite(s) put into the game's own sprite texture", fitted, count);
@@ -370,35 +371,39 @@ public class Outlines{
             if(made.isEmpty()) return count;
         }
 
-        // all of them side by side in one texture, with a gap between them
-        int gap = 2, width = gap, height = 0;
+        // all of them in one texture, in rows (Shelf: a single row grows wider than a graphics chip takes), with a gap
+        // between them and round the edge
+        int gap = 2;
+        IntSeq boxW = new IntSeq(), boxH = new IntSeq();
         for(Pixmap map : made){
-            width += map.width + gap;
-            height = Math.max(height, map.height + gap * 2);
+            boxW.add(map.width + gap);
+            boxH.add(map.height + gap);
         }
-        Pixmap all = new Pixmap(width, height);
-        int[] at = new int[made.size];
-        int x = gap;
+        Shelf shelf = new Shelf(boxW, boxH, Shelf.limit() - gap);
+        Pixmap all = new Pixmap(shelf.width + gap, shelf.height + gap);
+        int[] at = new int[made.size], atY = new int[made.size];
         for(int i = 0; i < made.size; i++){
             Pixmap map = made.get(i);
-            all.draw(map, x, gap);
+            int x = shelf.x[i] + gap, y = shelf.y[i] + gap;
+            all.draw(map, x, y);
             // The outermost pixels once more, just outside the sprite - as the game's own packing has them. Read between
             // pixels, the edge of a sprite otherwise fades into the empty gap: a wall that fills its tile (the watched
             // folder's walls) got an edge half see-through, and what lies under it showed as a thin dark line between
             // every two walls set side by side.
             for(int px = 0; px < map.width; px++){
-                all.set(x + px, gap - 1, map.get(px, 0));
-                all.set(x + px, gap + map.height, map.get(px, map.height - 1));
+                all.set(x + px, y - 1, map.get(px, 0));
+                all.set(x + px, y + map.height, map.get(px, map.height - 1));
             }
             for(int py = -1; py <= map.height; py++){
                 int row = Math.min(Math.max(py, 0), map.height - 1);
-                all.set(x - 1, gap + py, map.get(0, row));
-                all.set(x + map.width, gap + py, map.get(map.width - 1, row));
+                all.set(x - 1, y + py, map.get(0, row));
+                all.set(x + map.width, y + py, map.get(map.width - 1, row));
             }
             at[i] = x;
-            x += map.width + gap;
+            atY[i] = y;
         }
         Texture texture = new Texture(all);
+        Log.info("[mshaders] @ outlined sprite(s) in a texture of their own, @x@ (rows up to @ wide)", made.size, all.width, all.height, Shelf.limit());
         all.dispose();
         TextureFilter filter = Core.settings.getBool("linear", true) ? TextureFilter.linear : TextureFilter.nearest;
         texture.setFilter(filter, filter);
@@ -419,7 +424,7 @@ public class Outlines{
         for(int i = 0; i < made.size; i++){
             AtlasRegion region = targets.get(i);
             Pixmap map = made.get(i);
-            region.set(texture, at[i], gap, map.width, map.height);
+            region.set(texture, at[i], atY[i], map.width, map.height);
             region.offsetX = region.offsetY = 0f;
             region.packedWidth = region.originalWidth = map.width;
             region.packedHeight = region.originalHeight = map.height;

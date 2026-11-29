@@ -29,8 +29,23 @@ import java.lang.reflect.*;
 public class LightTap extends LightRenderer{
     /** While true, lights are not taken (an effect drawn a second time, as a smoke shadow: SmokeShadows). */
     static boolean muted;
-    /** floats per recorded light: x, y, radius, r, g, b, opacity, height above the ground (0 = on the ground) */
-    public static final int stride = 8;
+    /**
+     * floats per recorded light: x, y, radius, r, g, b, opacity, height above the ground (0 = on the ground), and its
+     * group: {@link #base} or {@link #shot} - when there are more lights than places, each group has places of its own
+     * (Scene.pickLights), so the shots do not push the lights of the base out.
+     */
+    public static final int stride = 9;
+    /**
+     * Groups of lights: a shot or an effect; the base or a unit (a building, the glow of a unit, a shield); and glow
+     * that is always painted plain, never given a place (addPlain).
+     */
+    public static final float shot = 0f, base = 1f, plain = 2f;
+    /**
+     * Maps without the lighting rule: the lines between power nodes, each as one line of glow - x, y, x2, y2, half
+     * width, r, g, b, opacity ({@link #beamStride} floats). Not among the lights: painted plain (Scene.paintPlain).
+     */
+    public final FloatSeq beams = new FloatSeq();
+    public static final int beamStride = 9;
 
     public final FloatSeq data = new FloatSeq();
     /** floats per light of the ground: x, y, radius, r, g, b, opacity */
@@ -46,6 +61,8 @@ public class LightTap extends LightRenderer{
     /** Lights that are not plain circles, kept for Scene.drawGameLighting() while takeover is on. */
     public final Seq<Runnable> extras = new Seq<>();
     public boolean capture, takeover;
+    /** Power lines go to {@link #beams} (painted into the light picture): only while that picture is made - else they stay round lights, for the normal maps and the glint. Set by Scene every frame. */
+    public boolean plainBeams;
     public Scene scene;
 
     /** Renderer.lights is a public final field, so it has to be set through reflection. @return the tap, or null if that failed */
@@ -80,11 +97,11 @@ public class LightTap extends LightRenderer{
         return capture || super.enabled();
     }
 
-    private void record(float x, float y, float radius, Color color, float opacity, float height){
-        if(!capture || radius <= 0f || opacity <= 0f) return;
+    private void record(float x, float y, float radius, Color color, float opacity, float height, float group){
+        if(!capture || !(radius > 0f) || !(opacity > 0f)) return;
         data.add(x, y, radius);
         data.add(color.r, color.g, color.b, opacity);
-        data.add(height);
+        data.add(height, group);
     }
 
     @Override
@@ -449,6 +466,21 @@ public class LightTap extends LightRenderer{
     private long reactorFrame = -1;
     private int reactorSeen;
 
+    /**
+     * A light that is only glow: recorded with the group {@link #plain}, so it never takes one of the places of the lights
+     * walked to past the blocks and is always painted as a plain round light (Scene.paintPlain on bright maps,
+     * drawGameLighting on dark ones) - as the game itself would draw it. (PowerLines: the glow of every power line.)
+     */
+    public void addPlain(float x, float y, float radius, Color color, float opacity){
+        if(muted) return;
+        if(!capture){
+            add(x, y, radius, color, opacity);
+            return;
+        }
+        record(x, y, radius, ownColor(color), opacity, 0f, plain);
+        if(gameLighting() && !takeover) super.add(x, y, radius, color, opacity);
+    }
+
     @Override
     public void add(float x, float y, float radius, Color color, float opacity){
         if(muted) return;
@@ -479,11 +511,13 @@ public class LightTap extends LightRenderer{
             if(gameLighting() && !takeover) super.add(x, y, radius, color, opacity);
             return;
         }
-        if(moving != 1f && moves(x, y)){
+        // (asked only while the lights are taken: finding the units costs a walk over them once a frame)
+        boolean moves = capture && moves(x, y);
+        if(moving != 1f && moves){
             radius *= Mathf.sqrt(moving);
             opacity = Math.min(opacity * moving, 1f);
         }
-        record(x, y, radius, color, opacity, capture ? heightOf(x, y) : 0f);
+        record(x, y, radius, color, opacity, capture ? heightOf(x, y) : 0f, moves ? shot : base);
         if(gameLighting() && !takeover) super.add(x, y, radius, color, opacity);
     }
 
@@ -493,7 +527,7 @@ public class LightTap extends LightRenderer{
      */
     public void addAt(float x, float y, float radius, Color color, float opacity, float height){
         color = ownColor(color);
-        record(x, y, radius, color, opacity, height);
+        record(x, y, radius, color, opacity, height, base);
         if(gameLighting() && !takeover) super.add(x, y, radius, color, opacity);
     }
 
@@ -502,7 +536,7 @@ public class LightTap extends LightRenderer{
         if(muted) return;
         // sprite-shaped light. Without the lighting rule it is recorded as a circle about as large as the sprite
         // (4 texture pixels = 1 world unit); with it, the game's own drawing below is used (it ends up in add(Runnable)).
-        if(!gameLighting()) record(x, y, Math.max(region.width * Draw.xscl, region.height * Draw.yscl) / 8f, color, opacity, 0f);
+        if(!gameLighting()) record(x, y, Math.max(region.width * Draw.xscl, region.height * Draw.yscl) / 8f, color, opacity, 0f, capture && moves(x, y) ? shot : base);
         else super.add(x, y, region, rotation, color, opacity);
     }
 
@@ -516,17 +550,31 @@ public class LightTap extends LightRenderer{
         if(capture && tint == Color.orange && stroke == 30f && alpha == 0.3f) tint = drawnColor(tint);
         // beam light. Without the lighting rule it is recorded as a few circles along the beam; with it, the game's own
         // drawing below is used (it ends up in add(Runnable)).
-        if(moving != 1f){
-            // Beams of weapons, drills and mining units are made stronger like the shots. The glowing lines between
-            // power nodes are beams to the game too, but they belong to the base: a line that both starts and ends
-            // on a building with power is left as it is.
+        // The glowing lines between power nodes are beams to the game too, but they belong to the base: a line that
+        // both starts and ends on a building with power.
+        boolean powerLine = false;
+        if(capture){
             Building from = Vars.world.buildWorld(x, y), to = Vars.world.buildWorld(x2, y2);
-            if(!(from != null && to != null && from != to && from.block.hasPower && to.block.hasPower)){
+            powerLine = from != null && to != null && from != to && from.block.hasPower && to.block.hasPower;
+        }
+        if(moving != 1f){
+            // Beams of weapons, drills and mining units are made stronger like the shots; power lines are left as they are.
+            if(!powerLine){
                 stroke *= Mathf.sqrt(moving);
                 alpha = Math.min(alpha * moving, 1f);
             }
         }
-        if(!gameLighting()){
+        if(!gameLighting() && powerLine && plainBeams){
+            // A power line: kept apart as one line of glow (Scene.paintPlain), as the game draws it on dark maps.
+            // Recorded as up to six round lights along it, a big base filled the light limit with them (597 of 787
+            // lights in the menu's engage scene) - and painted all, those circles overlapped so far that the base
+            // washed out white.
+            if(capture){
+                beams.add(x, y, x2);
+                beams.add(y2, stroke * 0.75f, tint.r);
+                beams.add(tint.g, tint.b, alpha);
+            }
+        }else if(!gameLighting()){
             // the beam of a shot fired by a unit off the ground starts at that unit's height and slants down to the
             // ground at its far end (or stays up: staysUp); one fired from the ground runs level above the walls all
             // its length (or climbs to what flies)
@@ -536,7 +584,7 @@ public class LightTap extends LightRenderer{
             int n = Mathf.clamp((int)(Mathf.dst(x, y, x2, y2) / Math.max(stroke, 8f)) + 1, 1, 6);
             for(int i = 0; i < n; i++){
                 float f = n == 1 ? 0.5f : i / (float)(n - 1), height = Mathf.lerp(from, to, f);
-                record(Mathf.lerp(x, x2, f), Mathf.lerp(y, y2, f), stroke * 1.5f, tint, alpha, height < lowest ? 0f : height);
+                record(Mathf.lerp(x, x2, f), Mathf.lerp(y, y2, f), stroke * 1.5f, tint, alpha, height < lowest ? 0f : height, powerLine ? LightTap.base : LightTap.shot);
             }
         }else{
             super.line(x, y, x2, y2, stroke, tint, alpha);

@@ -107,7 +107,7 @@ public class TestKit extends Mod{
     arc.profiling.GLProfiler profiler;
     boolean glShot;
     long glFrames, glDraws, glBinds, glSwitches, glCalls;
-    float camX, camY;
+    float camX, camY, panX, panY, walkSpin = 1f;
     boolean camSet, fx, lamp, fpsShot, bandShot, beam, flickerShot, flash;
     mindustry.gen.Unit lastUnit;
     boolean laser;
@@ -151,7 +151,7 @@ public class TestKit extends Mod{
     boolean beams;
     mindustry.gen.Bullet sweep;
     boolean beamWalls;
-    boolean hitWalls, hitPlaced;
+    boolean hitWalls, hitPlaced, freeze;
     float warmCrafters = -1f;
     final arc.struct.Seq<mindustry.gen.Building> stoppedBelts = new arc.struct.Seq<>();
     final arc.struct.Seq<mindustry.gen.Unit> walkers = new arc.struct.Seq<>();
@@ -178,7 +178,7 @@ public class TestKit extends Mod{
     /** heldshot=F: a shot of the first unit of the row, held at the first test lamp with that share of its time used up (0..1); below 0 = none. */
     float heldShot = -1f, heldDx, heldDy;
     mindustry.gen.Bullet shotHeld;
-    int many;
+    int many, baseMany;
     float[] beamPos;
     byte[] lastFrame;
     int flickerFrames, flickerCount = 8;
@@ -286,17 +286,32 @@ public class TestKit extends Mod{
                 if(camSet && !Vars.state.isMenu()) Core.camera.position.set(camX, camY);
             });
             Events.run(Trigger.preDraw, () -> {
-                if(camSet && !Vars.state.isMenu()) Core.camera.position.set(camX, camY);
+                if(camSet && !Vars.state.isMenu()){
+                    // pan=DX:DY: the view moves on by that many world units a tick (real time, so also while frozen)
+                    float pt = Core.graphics.getDeltaTime() * 60f;
+                    camX += panX * pt;
+                    camY += panY * pt;
+                    Core.camera.position.set(camX, camY);
+                }
                 if(construct && Vars.player.unit() != null && !Vars.player.unit().activelyBuilding()){
                     int tx = (int)(Core.camera.position.x / 8f) + 3 + (constructAt % 6), ty = (int)(Core.camera.position.y / 8f) + 3 + (constructAt / 6) % 3;
                     constructAt++;
                     Vars.player.unit().addBuild(new mindustry.entities.units.BuildPlan(tx, ty, 0, Blocks.copperWall));
                 }
                 for(var sb : stoppedBelts) sb.enabled = false;
+                if(glassSpin != 0f){
+                    // glassspin=S: the glass rig's heads swing back and forth (S times the usual pace) and fire now and then
+                    for(int i = 0; i < glassHeads.size; i++){
+                        var tb = glassHeads.get(i);
+                        if(!tb.isValid()) continue;
+                        tb.rotation = 90f + 70f * Mathf.sin(Time.time * 0.035f * glassSpin + i * 1.3f);
+                        if(((int)(Time.time / 40f) + i) % 3 == 0) tb.heat = 1f;
+                    }
+                }
                 for(int i = 0; i < walkers.size; i++){
                     var u = walkers.get(i);
                     if(!u.isValid()) continue;
-                    float ang = (Time.time - walkStart) * 0.6f + i * 120f, r = 40f + i * 18f;
+                    float ang = (Time.time - walkStart) * 0.6f * walkSpin + i * 120f, r = 40f + i * 18f;
                     float wx = camX - 60f + i * 60f + Angles.trnsx(ang, r), wy = camY + Angles.trnsy(ang, r);
                     u.rotation(ang + 90f);
                     u.vel.set(wx - u.x, wy - u.y);
@@ -472,7 +487,10 @@ public class TestKit extends Mod{
             nextShot();
             return;
         }
-        if(Vars.state.is(State.paused) && Core.scene.getDialog() == null) Vars.state.set(State.playing);
+        // (freeze=true: held paused, to take two shots of the very same moment with something switched between them)
+        if(freeze){
+            if(Vars.state.is(State.playing)) Vars.state.set(State.paused);
+        }else if(Vars.state.is(State.paused) && Core.scene.getDialog() == null) Vars.state.set(State.playing);
         // Everything here goes by the clock, not by frames: with the frame limiters off the game runs at thousands of
         // frames per second. "wait" keeps its meaning of frames at 60 per second.
         float elapsed = Time.timeSinceMillis(shotStart) / 1000f, need = wait / 60f;
@@ -649,6 +667,7 @@ public class TestKit extends Mod{
                     if(lampPos != null && Boolean.parseBoolean(v)) Fx.reactorExplosion.at(lampPos[0] + 32f, lampPos[1]);
                 }
                 case "many" -> many = Integer.parseInt(v);
+                case "basemany" -> baseMany = Integer.parseInt(v);
                 case "illuminator" -> placeIlluminator();
                 case "lampcolor" -> {
                     // colour of that illuminator, RRGGBB (the same setting a player changes by tapping the lamp)
@@ -951,6 +970,8 @@ public class TestKit extends Mod{
                 case "walls" -> placeWalls();
                 case "drivers" -> placeDrivers();
                 case "turrets" -> placeTurrets(v);
+                case "glassrig" -> placeGlass();
+                case "glassspin" -> glassSpin = Float.parseFloat(v);
                 case "warm" -> turretWarm = Float.parseFloat(v);
                 case "aim" -> driverAim = Float.parseFloat(v);
                 case "recoil" -> driverRecoil = Float.parseFloat(v);
@@ -959,6 +980,11 @@ public class TestKit extends Mod{
                     camX = (baseX + Float.parseFloat(v.split(":")[0]) + 0.5f) * Vars.tilesize;
                     camY = (baseY + Float.parseFloat(v.split(":")[1]) + 0.5f) * Vars.tilesize;
                     camSet = true;
+                }
+                case "walkspin" -> walkSpin = Float.parseFloat(v);
+                case "pan" -> {
+                    panX = Float.parseFloat(v.split(":")[0]);
+                    panY = Float.parseFloat(v.split(":")[1]);
                 }
                 case "field" -> placeField();
                 case "fieldof" -> placeFieldOf(v);
@@ -978,6 +1004,57 @@ public class TestKit extends Mod{
                 }
                 case "paint" -> paintFloors(v);
                 case "ore" -> paintOre(v);
+                case "payloads" -> {
+                    // payloads=UNIT: that unit carried as payload two ways, left and right of the middle of the view - by a
+                    // mega held in the air, and on a payload conveyor (the end of a short line, where it stops)
+                    var type = Vars.content.unit(v);
+                    if(type == null){
+                        line("  no such unit: " + v);
+                        continue;
+                    }
+                    var team = Vars.player.team();
+                    // (where the camera is set to go - atcore, cam - else where it is)
+                    float cx = camSet ? camX : Core.camera.position.x, cy = camSet ? camY : Core.camera.position.y;
+                    // (a quad: the mega is no carrier in this version)
+                    var mega = UnitTypes.quad.spawn(team, cx - 7 * Vars.tilesize, cy);
+                    mega.controller(new mindustry.entities.units.AIController(){
+                        @Override
+                        public void updateMovement(){
+                            unit.vel.setZero();
+                        }
+
+                        @Override
+                        public void updateTargeting(){
+                        }
+                    });
+                    ((mindustry.gen.Payloadc)mega).addPayload(new mindustry.world.blocks.payloads.UnitPayload(type.create(team)));
+                    int tx = (int)(cx / Vars.tilesize) + 3, ty = (int)(cy / Vars.tilesize);
+                    // (one conveyor alone: the payload goes to its end and stays, there being nothing to pass it to)
+                    var t = Vars.world.tile(tx, ty);
+                    if(t != null) t.setBlock(Blocks.payloadConveyor, team, 0);
+                    var first = Vars.world.build(tx, ty);
+                    if(first instanceof mindustry.world.blocks.payloads.PayloadConveyor.PayloadConveyorBuild pc){
+                        pc.handlePayload(pc, new mindustry.world.blocks.payloads.UnitPayload(type.create(team)));
+                    }
+                    line("  payloads: " + type.name + " on a mega and on a payload conveyor");
+                }
+                case "freeze" -> freeze = Boolean.parseBoolean(v);
+                case "jam" -> {
+                    // jam=true: every unit factory of the team makes its first unit at once (the team cheats: no power,
+                    // no items needed) - a factory whose front is blocked holds the finished unit (the maker: "when
+                    // something blocks the front of a unit factory it looks like that")
+                    var team = Vars.player.team();
+                    Vars.state.rules.teams.get(team).cheat = true;
+                    int n = 0;
+                    for(var b : Vars.state.teams.get(team).buildings){
+                        if(b instanceof mindustry.world.blocks.units.UnitFactory.UnitFactoryBuild f){
+                            f.currentPlan = 0;
+                            f.progress = 1e6f;
+                            n++;
+                        }
+                    }
+                    line("  jam: " + n + " factories");
+                }
                 case "unit" -> {
                     var type = Vars.content.unit(v);
                     if(unitPos != null && type != null) lastUnit = type.spawn(Vars.player.team(), unitPos[0], unitPos[1]);
@@ -1382,6 +1459,58 @@ public class TestKit extends Mod{
                     heldDx = Float.parseFloat(v.split(":")[0]);
                     heldDy = Float.parseFloat(v.split(":")[1]);
                 }
+                case "physlog" -> {
+                    // physlog=true: the game's unit physics (Vars.unitPhysics): units with a body, units waiting for one
+                    // (and of those, how many are no longer in the world), bodies in all, and bodies of no unit known
+                    try{
+                        var pp = Vars.unitPhysics;
+                        var fWorlds = pp.getClass().getDeclaredField("physics");
+                        var fRefs = pp.getClass().getDeclaredField("refs");
+                        var fPending = pp.getClass().getDeclaredField("pendingAdds");
+                        fWorlds.setAccessible(true);
+                        fRefs.setAccessible(true);
+                        fPending.setAccessible(true);
+                        Object[] worlds = (Object[])fWorlds.get(pp);
+                        Seq<?> refs = (Seq<?>)fRefs.get(pp), pending = (Seq<?>)fPending.get(pp);
+                        var refClass = Class.forName("mindustry.async.PhysicsProcess$PhysicRef");
+                        var fEntity = refClass.getDeclaredField("entity");
+                        var fBody = refClass.getDeclaredField("body");
+                        fEntity.setAccessible(true);
+                        fBody.setAccessible(true);
+                        var known = new java.util.IdentityHashMap<Object, Boolean>();
+                        for(Object r : refs) known.put(fBody.get(r), true);
+                        int gone = 0;
+                        for(Object r : pending){
+                            var u = (mindustry.gen.Unit)fEntity.get(r);
+                            if(u == null || mindustry.gen.Groups.unit.getByID(u.id) != u) gone++;
+                        }
+                        int bodies = 0, ghosts = 0;
+                        if(worlds != null){
+                            var fBodies = Class.forName("mindustry.async.PhysicsProcess$PhysicsWorld").getDeclaredField("bodies");
+                            fBodies.setAccessible(true);
+                            for(Object w : worlds){
+                                if(w == null) continue;
+                                for(Object b : (Seq<?>)fBodies.get(w)){
+                                    bodies++;
+                                    if(!known.containsKey(b)) ghosts++;
+                                }
+                            }
+                        }
+                        line("  unit physics: units in the world " + mindustry.gen.Groups.unit.size() + ", with a body " + refs.size + ", waiting " + pending.size + " (gone " + gone + "), bodies " + bodies + " (of no unit: " + ghosts + ")");
+                    }catch(Throwable t){
+                        line("  unit physics: " + t);
+                    }
+                }
+                case "foe" -> {
+                    // foe=name@X@Y@N: N units of the other team at that tile (scattered over a few tiles), left to their own AI
+                    String[] a = v.split("@");
+                    var foe = Vars.content.unit(a[0]);
+                    int count = a.length > 3 ? Integer.parseInt(a[3]) : 1;
+                    for(int i = 0; foe != null && i < count; i++){
+                        foe.spawn(Team.crux, (Float.parseFloat(a[1]) + (i % 4) * 2f) * Vars.tilesize, (Float.parseFloat(a[2]) + (i / 4) * 2f) * Vars.tilesize);
+                    }
+                    line("  foes: " + (foe == null ? "no such unit " + a[0] : count + " " + foe.name));
+                }
                 case "enemy" -> {
                     // enemy=name: a unit of the other team held to the right of the row, for the row to shoot at; nothing in the row dies
                     var foe = Vars.content.unit(v);
@@ -1427,6 +1556,42 @@ public class TestKit extends Mod{
                     // closer than the game lets a player go (for looking at single pixels of a sprite)
                     if(Integer.parseInt(v) > Vars.renderer.maxZoomInGame) Vars.renderer.maxZoom = Vars.renderer.maxZoomInGame = Integer.parseInt(v);
                     Vars.renderer.setScale(Scl.scl(Integer.parseInt(v)));
+                }
+                case "sector" -> {
+                    // sector=NAME: play that sector preset of the campaign (a sector save of the test profile's own)
+                    var preset = Vars.content.sectors().find(p -> p.name.equals(v));
+                    if(preset == null){
+                        line("  no sector preset " + v);
+                    }else{
+                        Vars.control.playSector(preset.sector);
+                        line("  playing sector " + preset.sector.planet.name + "-" + preset.sector.id + ": " + Vars.state.isCampaign());
+                    }
+                }
+                case "savesector" -> {
+                    // savesector=true: save the sector being played, as the game does when it is left
+                    if(Vars.state.rules.sector == null) line("  not in a sector");
+                    else{
+                        var s = Vars.state.rules.sector;
+                        Vars.control.saves.saveSector(s);
+                        line("  saved sector " + s.planet.name + "-" + s.id + " to " + s.save.file.name() + ", has base " + s.hasBase());
+                    }
+                }
+                case "sectorcheck" -> {
+                    // sectorcheck=true: what the game keeps of each sector with a save (to see that the menu changed none of it)
+                    for(var planet : Vars.content.planets()){
+                        for(var s : planet.sectors){
+                            if(!s.hasSave()) continue;
+                            var f = s.save.file;
+                            String sum;
+                            try{
+                                var md = java.security.MessageDigest.getInstance("SHA-256");
+                                byte[] d = md.digest(f.readBytes());
+                                sum = String.format("%064x", new java.math.BigInteger(1, d)).substring(0, 16);
+                            }catch(Throwable t){ sum = t.toString(); }
+                            line("  sector " + planet.name + "-" + s.id + ": file " + f.name() + " modified " + f.lastModified() + " sha " + sum
+                                + ", info: wave " + s.info.wave + ", minutes captured " + s.info.minutesCaptured + ", json " + Integer.toHexString(mindustry.io.JsonIO.write(s.info).hashCode()) + ", now sector " + Vars.state.rules.sector);
+                        }
+                    }
                 }
                 case "menu" -> {
                     // menu=true: out of the game to the main menu (as "quit"), for the menu's background
@@ -2135,6 +2300,63 @@ public class TestKit extends Mod{
         }
     }
 
+    /** The glass rig's turret heads (glassrig), swung and fired by glassspin. */
+    final Seq<mindustry.world.blocks.defense.turrets.Turret.TurretBuild> glassHeads = new Seq<>();
+    float glassSpin;
+
+    /**
+     * glassrig=true (after blocks=true): liquid behind glass (Glass.java). Four lines, each from a liquid source - water,
+     * slag, cryofluid, oil - through conduits (straight, a bend up, on) into a liquid router, container or tank, and on
+     * into a wave or tsunami. Above each line one conduit stands full and capped (still).
+     */
+    void placeGlass(){
+        if(baseW == 0) return;
+        int gx = baseX - 6, gy = baseY + 10;
+        for(int dx = -2; dx <= 30; dx++){
+            for(int dy = -3; dy <= 22; dy++){
+                var t = Vars.world.tile(gx + dx, gy + dy);
+                if(t == null) continue;
+                if(t.build != null || (t.block() != Blocks.air && !t.block().isStatic())) t.setAir();
+                if(t.floor().isDeep() || t.block().isStatic()){
+                    t.setFloor((mindustry.world.blocks.environment.Floor)Blocks.stone);
+                    t.setAir();
+                }
+            }
+        }
+        mindustry.type.Liquid[] liquids = {Liquids.water, Liquids.slag, Liquids.cryofluid, Liquids.oil};
+        Block[] pipes = {Blocks.conduit, Blocks.pulseConduit, Blocks.platedConduit, Blocks.conduit};
+        Block[] tanks = {Blocks.liquidRouter, Blocks.liquidContainer, Blocks.liquidTank, Blocks.liquidRouter};
+        Block[] heads = {Blocks.wave, Blocks.tsunami, Blocks.wave, Blocks.tsunami};
+        glassHeads.clear();
+        for(int i = 0; i < 4; i++){
+            int y = gy + i * 5;
+            var src = Vars.world.tile(gx, y);
+            src.setBlock(Blocks.liquidSource, Vars.player.team(), 0);
+            if(src.build != null) src.build.configureAny(liquids[i]);
+            // straight on, then up a tile (two bends) and on again
+            for(int x = 1; x <= 5; x++) Vars.world.tile(gx + x, y).setBlock(pipes[i], Vars.player.team(), 0);
+            Vars.world.tile(gx + 6, y).setBlock(pipes[i], Vars.player.team(), 1);
+            for(int x = 6; x <= 8; x++) Vars.world.tile(gx + x, y + 1).setBlock(pipes[i], Vars.player.team(), 0);
+            // the tank: its left edge on the next tile (a block of even size has its own tile left of its middle)
+            int size = tanks[i].size, left = gx + 9, ty = y + 1;
+            int tx = left + (size - 1) / 2;
+            Vars.world.tile(tx, ty).setBlock(tanks[i], Vars.player.team(), 0);
+            int after = left + size;
+            for(int x = after; x <= after + 1; x++) Vars.world.tile(x, ty).setBlock(pipes[i], Vars.player.team(), 0);
+            int hl = after + 2, hx = hl + (heads[i].size - 1) / 2;
+            Vars.world.tile(hx, ty).setBlock(heads[i], Vars.player.team(), 0);
+            if(Vars.world.build(hx, ty) instanceof mindustry.world.blocks.defense.turrets.Turret.TurretBuild tb) glassHeads.add(tb);
+            // a still conduit, capped, below the line: full but going nowhere
+            Vars.world.tile(gx + 2, y - 2).setBlock(pipes[i], Vars.player.team(), 0);
+            var still = Vars.world.build(gx + 2, y - 2);
+            if(still != null) still.liquids.add(liquids[i], still.block.liquidCapacity);
+        }
+        camX = (gx + 13f) * Vars.tilesize;
+        camY = (gy + 8f) * Vars.tilesize;
+        camSet = true;
+        line("  glass rig at tile " + gx + "," + gy + ", " + glassHeads.size + " turret head(s)");
+    }
+
     /** One of each kind of block with a turning head, in a row above the test buildings (after blocks=true); the camera moves there. */
     void placeTurrets(String which){
         if(baseW == 0 || baseShore) return;
@@ -2221,6 +2443,17 @@ public class TestKit extends Mod{
     void drawLamps(){
         // many=N: N weak lights of equal strength scattered over the view, reported before the buildings report theirs
         // (a busy base: power lasers, small lamps). The strong lights must still win a place among the lights that are drawn.
+        // basemany=N: a light on the middle of each of up to N buildings in view, as a big lit base reports them (radius 8 tiles)
+        if(baseMany > 0){
+            int lit = 0;
+            float hw = Core.camera.width / 2f, hh = Core.camera.height / 2f;
+            for(var b : mindustry.gen.Groups.build){
+                if(lit >= baseMany) break;
+                if(Math.abs(b.x - Core.camera.position.x) > hw || Math.abs(b.y - Core.camera.position.y) > hh) continue;
+                Drawf.light(b.x, b.y, 65f, Color.valueOf("ffd37f"), 0.5f);
+                lit++;
+            }
+        }
         for(int i = 0; i < many; i++){
             float fx = Mathf.randomSeed(i * 2 + 1, -1f, 1f) * Core.camera.width * 0.45f, fy = Mathf.randomSeed(i * 2 + 2, -1f, 1f) * Core.camera.height * 0.45f;
             Drawf.light(camX + fx, camY + fy, 14f, Color.valueOf("ffd37f"), 0.5f);
@@ -2488,9 +2721,16 @@ public class TestKit extends Mod{
             line("  body " + reg(type.region) + "  cell " + reg(type.cellRegion) + "  outline " + reg(type.outlineRegion));
             if(sample instanceof mindustry.gen.Mechc) line("  leg " + reg(type.legRegion) + "  hip " + reg(type.baseRegion));
             if(sample instanceof mindustry.gen.Tankc) line("  treads " + reg(type.treadRegion));
+            if(sample instanceof mindustry.gen.Legsc) line("  leg " + reg(type.legRegion) + "  leg-base " + reg(type.legBaseRegion) + "  foot " + reg(type.footRegion) + "  joint " + reg(type.jointRegion) + "  joint-base " + reg(type.baseJointRegion) + "  base " + reg(type.baseRegion));
             Seq<String> sprites = Seq.with(type.name);
             if(sample instanceof mindustry.gen.Mechc) sprites.add(type.name + "-leg", type.name + "-base");
             if(sample instanceof mindustry.gen.Tankc) sprites.add(type.name + "-treads");
+            if(sample instanceof mindustry.gen.Legsc){
+                // (only those the game has: a leg without its own lower part, a unit without knees)
+                for(String part : new String[]{"-leg", "-leg-base", "-foot", "-joint", "-joint-base", "-base"}){
+                    if(Core.atlas.has(type.name + part)) sprites.add(type.name + part);
+                }
+            }
             for(var weapon : type.weapons){
                 line("  weapon " + reg(weapon.region) + " at " + weapon.x + "," + weapon.y + (weapon.flipSprite ? " (flipped)" : "") + (weapon.rotate ? " turns" : "")
                     + (weapon.layerOffset != 0f ? " layer " + weapon.layerOffset : "") + (weapon.parts.size > 0 ? " parts " + weapon.parts.size : ""));

@@ -59,7 +59,7 @@ public class Scene{
         return Math.max((int)(full / 4 * share), 2);
     }
 
-    /** The light limit of this frame: the setting, within what the shaders can take. */
+    /** The light limit: the most lights one square of a pass takes (blitByLights; on a phone also the most a frame takes, frameLights) - the setting, within what the shaders can take. */
     private int lightLimit(){
         // the scene behind the menu stands still: as many as the shaders take ("in the menu all is paused - more lights
         // than the most: with so many blocks they blink")
@@ -73,6 +73,10 @@ public class Scene{
     private boolean shapeAimed, shapeLit;
     private LightTap tap;
     private boolean capturing, wantObjects, wantLight, wantGlint, wantShape, lightReady, aimReady, glintReady, shapeReady;
+    /** Motion blur (MotionBlur): wanted this frame; and the world picture the last step draws (smeared, or the scene's). */
+    private boolean wantMotion;
+    private final MotionBlur motion = new MotionBlur();
+    private Texture shownWorld;
     /** Normal maps for blocks and where on the map each applies. */
     private final Surfaces surfaces = new Surfaces();
 
@@ -82,7 +86,7 @@ public class Scene{
     private final float[] objectsCam = new float[4];
     private long objectsFrame = -10;
 
-    private final float[] lightData = new float[maxLights * 4], lightColors = new float[maxLights * 4];
+    private float[] lightData = new float[maxLights * 4], lightColors = new float[maxLights * 4];
     private int lightCount, lightMode;
     /**
      * The two passes that go through the list of lights (the light stopped by blocks, the shading of normal-mapped
@@ -94,7 +98,39 @@ public class Scene{
     private int squareCount, squareIndex;
     private boolean squared;
     /** For the developer option "time of each step": the squares drawn this frame and the lights they were given, all told. */
-    private int squaresDrawn, squareLights;
+    private int squaresDrawn, squareLights, squaresSplit, squaresFull, squareMost;
+    /**
+     * Squares still to draw in blitByLights: x0, y0, x1, y1, how often split, and the lights it looks at - where its
+     * list begins in reachPool and how long it is (from -1: the whole list of the frame).
+     */
+    private static final int squareInts = 7;
+    private int[] squareStack = new int[squareInts * 64];
+    /** How often a square full of lights is cut into four, at most (24 squares x 4^4: a 6144th of the picture). */
+    private static final int maxSplits = 4;
+    /** The lights that reached a square that was then cut up (indices into the frame's list), for its quarters. */
+    private int[] reachPool = new int[1024];
+    private int reachUsed;
+    /** Where the lights stand that got no place in a square still too full (blitByLights), this frame and the last. */
+    private arc.struct.IntSet cutLast = new arc.struct.IntSet(), cutThis = new arc.struct.IntSet();
+    /** Where each light of the frame's list stands (placeOf), by its place in the list. */
+    private int[] slotPlace = new int[0];
+    /** How many of the frame's list are the base's lights: they come first, the shots' after (pickLights). */
+    private int baseInList;
+    /** How many of the frame's recorded lights are plain glow (LightTap.addPlain), for the time-of-each-step table. */
+    private int plainRecorded;
+
+    private int pushSquare(int todo, int x0, int y0, int x1, int y1, int depth, int from, int many){
+        if(squareStack.length < (todo + 1) * squareInts) squareStack = java.util.Arrays.copyOf(squareStack, squareStack.length * 2);
+        int o = todo * squareInts;
+        squareStack[o] = x0;
+        squareStack[o + 1] = y0;
+        squareStack[o + 2] = x1;
+        squareStack[o + 3] = y1;
+        squareStack[o + 4] = depth;
+        squareStack[o + 5] = from;
+        squareStack[o + 6] = many;
+        return todo + 1;
+    }
     private float[] scores = new float[0];
     private boolean[] chosen = new boolean[0];
     private FrameBuffer gameLight, raw, near;
@@ -136,7 +172,9 @@ public class Scene{
     private TextureRegion circleRegion;
     private boolean takeover, gameLit;
     /** The round glow a light of the ground is painted with on bright maps (paintGround). */
-    private TextureRegion groundRegion;
+    private TextureRegion groundRegion, plainRegion, beamMiddle, beamEnd;
+    /** How many lights paintPlain painted last (for the test log). */
+    private int plainPainted;
     /** How much stronger than reported the glow of the ground is painted on bright maps. */
     private static final float groundGain = 2.2f;
     /**
@@ -190,6 +228,8 @@ public class Scene{
     };
     /** Writes nothing at all: what is drawn with it leaves an empty place in the target. */
     private static final Blending eraseBlend = new Blending(Gl.zero, Gl.zero);
+    /** Adds what is drawn, as it is (the colour already multiplied by its strength): the lights painted plain (paintPlain). */
+    private static final Blending addBlend = new Blending(Gl.one, Gl.one, Gl.zero, Gl.one);
     private final Cons<Unit> unitMirror = this::mirrorUnit;
 
     private static final boolean report = System.getProperty("mstest.out") != null;
@@ -228,7 +268,13 @@ public class Scene{
             pickLights();
             Draw.flush();
             Blending.disabled.apply();
-            lightPass(light, lightSize(scene.getWidth()), lightSize(scene.getHeight()), 0);
+            lightsInFrame = true;
+            try{
+                lightPass(light, lightSize(scene.getWidth()), lightSize(scene.getHeight()), 0);
+            }finally{
+                lightsInFrame = false;
+            }
+            paintPlain(light, true);
             paintGround(light, true);
             // back to what the frame expects (see copyScene)
             Blending.normal.apply();
@@ -306,12 +352,17 @@ public class Scene{
                 Log.warn("[mshaders] room for @ lights refused by the graphics card, staying at 64: @", maxLights, t.getMessage());
             }
             String lightsDefine = "#define MAX_LIGHTS " + shaderLights + "\n";
-            composite = new Shader(vert, Vars.tree.get("shaders/mshaders-post.frag").readString()){
+            composite = new Shader(vert, (ownGlowUsable() ? "#define ADDED\n" : "") + Vars.tree.get("shaders/mshaders-post.frag").readString()){
                 @Override
                 public void apply(){
                     applyComposite(this);
                 }
             };
+            try{
+                motion.init(vert);
+            }catch(Throwable t){
+                Log.err("[mshaders] motion blur unavailable", t);
+            }
             objectShader = new Shader(vert, Vars.tree.get("shaders/mshaders-objects.frag").readString()){
                 @Override
                 public void apply(){
@@ -372,7 +423,7 @@ public class Scene{
                     if(hasUniform("u_px")) setUniformf("u_px", Core.camera.width / Math.max(Core.graphics.getWidth(), 1));
                     if(hasUniform("u_sunDir")) setUniformf("u_sunDir", ShaderMod.sunX(), ShaderMod.sunY());
                     // every light source of the frame, each with its own place (picked in shapePass just before this)
-                    sendLights(this, squared ? squareCount : shapeLit ? lightCount : 0);
+                    sendLights(this, squared ? squareCount : shapeLit ? Math.min(lightCount, lightLimit()) : 0);
                     setCamera(this);
                     if(hasUniform("u_tiles")) setUniformf("u_tiles", Vars.world.width(), Vars.world.height());
                     // blocks wet with rain (Wetness: the green of the gloss picture); not the units, which only fly over them
@@ -444,7 +495,7 @@ public class Scene{
                     set(this, "u_back", Math.min(2.25f * Core.camera.width / Math.max(raw.getWidth(), 1), 2.4f));
                     set(this, "u_own", lightMaskOwn ? 1f : 0f);
                     set(this, "u_mode", lightMode);
-                    sendLights(this, squared ? squareCount : lightCount);
+                    sendLights(this, squared ? squareCount : Math.min(lightCount, lightLimit()));
                 }
             };
             scene = keep(new Kept());
@@ -497,6 +548,23 @@ public class Scene{
             round.dispose();
             glowing.setFilter(TextureFilter.linear, TextureFilter.linear);
             groundRegion = new TextureRegion(glowing);
+            // The glow of a light painted plain (paintPlain): (1 - distance / radius)^2, the fall-off mshaders-light.frag
+            // gives a light in mode 0, so a light without a place looks like one with a place and nothing in its way.
+            Pixmap fade = new Pixmap(size, size);
+            for(int x = 0; x < size; x++){
+                for(int y = 0; y < size; y++){
+                    float v = Math.max(1f - arc.math.Mathf.dst(x + 0.5f, y + 0.5f, size / 2f, size / 2f) / (size / 2f), 0f);
+                    v *= v;
+                    fade.set(x, y, Tmp.c1.set(v, v, v, 1f).rgba());
+                }
+            }
+            Texture fading = new Texture(fade);
+            fade.dispose();
+            fading.setFilter(TextureFilter.linear, TextureFilter.linear);
+            plainRegion = new TextureRegion(fading);
+            // a power line's glow: the middle column of it stretched along the line, and its left half for the ends
+            beamMiddle = new TextureRegion(fading, size / 2, 0, 1, size);
+            beamEnd = new TextureRegion(fading, 0, 0, size / 2, size);
             unitShades.init();
         }catch(Throwable t){
             composite = null;
@@ -573,6 +641,7 @@ public class Scene{
             // the shots of turrets and of units on the ground fly above the walls (LightTap.shotLevel)
             tap.shotLevel = Math.max(ShaderMod.percent(ShaderMod.lightsShots, 100), 0f) * shotLevel;
             tap.data.clear();
+            tap.beams.clear();
             tap.ground.clear();
         }
         glowField.clear();
@@ -585,7 +654,8 @@ public class Scene{
         wantUnits = wantLight && on(ShaderMod.lightsUnits);
         wantGlint = on(ShaderMod.glintOn);
         wantShape = on(ShaderMod.normalsOn) && surfaces.count() > 0;
-        if(!post && !wantObjects && !wantLight && !wantGlint && !wantShape) return;
+        wantMotion = MotionBlur.on() && motion.ready();
+        if(!post && !wantObjects && !wantLight && !wantGlint && !wantShape && !wantMotion) return;
         // someone else is already drawing the world into a buffer (pixelation, map screenshot): stay out of the way
         if(Vars.renderer.pixelate || GLFrameBuffer.getBufferNesting() > 0) return;
         int w = Core.graphics.getWidth(), h = Core.graphics.getHeight();
@@ -594,6 +664,7 @@ public class Scene{
         // lights are reported while the frame is put together, so listening has to start here
         if(tap != null){
             tap.capture = wantLight || wantGlint || wantShape;
+            tap.plainBeams = wantLight;
             // shots, beams and effects made stronger (LightTap.moving); only while one of the effects that use lights is on
             tap.moving = tap.capture ? Math.max(ShaderMod.percent(ShaderMod.lightsMoving, 100), 1f) : 1f;
             // on a map with the lighting rule the game's light picture is drawn here instead, so blocks can stop the light
@@ -643,6 +714,11 @@ public class Scene{
         // the shadows of shots: above the blocks and the units on the ground, below the shots themselves and outside
         // the layers the game's bloom wraps (drawn into the frame like the game's own unit shadows, whatever else is on)
         if(tap != null && on(ShaderMod.shotShadows) && !Vars.renderer.pixelate) Draw.draw(Layer.bullet - 1f, shotShadows);
+        // units on payload conveyors once more, over what the mod lays on the blocks (Surfaces.redrawCarried) - whenever
+        // any of that is laid this frame: the normal-map shading, the shade and ambient occlusion on the blocks' tops (their
+        // own setting, whatever else is on), the snow and spores on them
+        boolean covered = (capturing && wantShape) || Core.settings.getBool(ShaderMod.shadowOn, true) || SnowCover.covering();
+        surfaces.redrawCarried(covered);
         if(!capturing) return;
         // BlockRenderer.drawShadows() runs at Layer.block - 1; right after it its texture is still in Tmp.tr1
         if(wantLight || wantGlint) Draw.draw(Layer.block - 1f + 0.0005f, grabMask);
@@ -652,7 +728,10 @@ public class Scene{
         if(wantUnits) Draw.draw(Layer.block - 2f, unitPass);
         // What the shots and effects add to the picture is wanted by the mirror pictures - and on a dark map by the
         // colouring of what the lights light, which must leave the things that glow by themselves alone (tintShader).
-        if(wantObjects || (takeover && Core.settings.getInt(ShaderMod.lightsColor, 100) > 0)){
+        // (and at night: the moonlight leaves them alone too - mshaders-post.frag; the maker: "the bullets' light turning
+        // to night light at night is odd")
+        // (for the night alone, only where the post shader can read them: else two full-screen copies for nothing)
+        if(wantObjects || (takeover && Core.settings.getInt(ShaderMod.lightsColor, 100) > 0) || (Daytime.night() > 0.001f && ownGlowUsable())){
             // just outside the bullet and effect layers (the game's bloom wraps Layer.bullet - 0.02 .. Layer.effect + 0.02)
             Draw.draw(Layer.bullet - 0.03f, snapshotBefore);
             Draw.draw(Layer.effect + 0.03f, buildGlow);
@@ -722,6 +801,8 @@ public class Scene{
         headNormals.begin(Color.clear);
         int drawn = surfaces.drawUnits(layer, cutState, layState);
         Draw.flush();
+        // the part of a unit held in a factory that lies under the factory's frame keeps the factory's shading
+        if(drawn > 0) surfaces.clearHeld(layer);
         // Where the units are cut away around the cursor (Cutaway), no shading of theirs either: it was laid on the
         // ground showing through the hole, a ghost of the unit.
         boolean cut = Cutaway.covers(layer);
@@ -1027,6 +1108,7 @@ public class Scene{
 
     private void end(){
         shrinkUnused();
+        motion.shrink();
         if(!capturing) return;
         capturing = false;
         scene.end();
@@ -1048,6 +1130,7 @@ public class Scene{
                 // already made early in this frame if the shadows asked for it (lampLight)
                 if(lightFrame != Core.graphics.getFrameId()){
                     lightPass(light, w, h, 0);
+                    paintPlain(light, false);
                     paintGround(light, false);
                 }
                 lightReady = true;
@@ -1065,13 +1148,49 @@ public class Scene{
             }
         }
 
+        if(report && tap != null && Core.settings.getBool("mshaders-test-lightwho", false)){
+            // (test: what the recorded lights sit on - block name, "unit", or "-" - with radius and opacity, most first)
+            var who = new arc.struct.ObjectIntMap<String>();
+            float[] d = tap.data.items;
+            for(int i = 0, n = tap.data.size / LightTap.stride; i < n; i++){
+                int o = i * LightTap.stride;
+                var b = Vars.world.buildWorld(d[o], d[o + 1]);
+                String at = b != null && Math.abs(b.x - d[o]) < 0.01f && Math.abs(b.y - d[o + 1]) < 0.01f ? b.block.name : b != null ? "off-centre " + b.block.name : "-";
+                String kind = at.startsWith("off-centre") ? "off-centre" : at.equals("-") ? "no building" : "on centre";
+                String key = Core.settings.getBool("mshaders-test-lightwho-coarse", false) ? kind + " g" + Math.round(d[o + 8]) + " r" + (Math.round(d[o + 2] / 20f) * 20) : at + " r" + Math.round(d[o + 2]) + " a" + Math.round(d[o + 6] * 100f) / 100f + " g" + Math.round(d[o + 8]);
+                who.put(key, who.get(key, 0) + 1);
+            }
+            var keys = new arc.struct.Seq<String>();
+            for(var e : who) keys.add(e.key);
+            keys.sort((x, y) -> who.get(y, 0) - who.get(x, 0));
+            StringBuilder sb = new StringBuilder();
+            for(int i = 0; i < Math.min(keys.size, 14); i++) sb.append("\n    ").append(who.get(keys.get(i), 0)).append("  ").append(keys.get(i));
+            Log.info("[mshaders] recorded lights by what they sit on (@ in all):@", tap.data.size / LightTap.stride, sb);
+        }
         if(report){
             // only while the test kit is running: lets it write into its report what really happened this frame
             System.setProperty("mshaders.status", "mask " + (mask != null) + ", lights recorded " + (tap == null ? -1 : tap.data.size / LightTap.stride)
                 + ", unit shapes " + unitShades.drawn() + ", units shaded by map " + unitsShaded + ", ground lights " + (tap == null ? -1 : tap.ground.size / LightTap.groundStride) + ", glow field " + glowField.ready() + " (last made in " + glowField.lastMillis + " ms)"
-                + ", lights drawn " + (lit ? lightCount : 0) + ", light pass " + lightReady + ", game lighting drawn here " + gameLit + ", glint " + glintReady + ", reflection image " + (reflection() != null));
+                + ", lights drawn " + (lit ? lightCount : 0) + " (squares " + squaresDrawn + ", most " + squareMost + ", split " + squaresSplit + ", full " + squaresFull + ")" + ", light pass " + lightReady + ", game lighting drawn here " + gameLit + ", glint " + glintReady + ", reflection image " + (reflection() != null) + ", motion " + (wantMotion ? motion.drawn() + " stroke(s) last frame" : "off"));
         }
-        Draw.blit(scene.getTexture(), composite);
+        // motion blur: the world picture smeared along the way things move on the screen, before the last step (the
+        // vignette and the colours of the screen do not move with the world)
+        shownWorld = scene.getTexture();
+        if(wantMotion){
+            Clock.begin("motion");
+            try{
+                shownWorld = motion.apply(shownWorld);
+            }catch(Throwable t){
+                Log.err("[mshaders] motion blur failed, switched off for now", t);
+                wantMotion = false;
+                Core.settings.put(ShaderMod.motionOn, false);
+                shownWorld = scene.getTexture();
+            }finally{
+                Clock.end();
+            }
+        }
+        Draw.blit(shownWorld, composite);
+        shownWorld = null;
         Blending.normal.apply();
         // for the developer option "time of each step" (Clock)
         if(Clock.on){
@@ -1079,12 +1198,12 @@ public class Scene{
             for(int i = 0; i < lightCount; i++) radii += lightData[i * 4 + 2];
             // short lines: one long line made the table wider than a phone's screen, and its numbers ran off the left edge
             Clock.note = "light picture " + lightSize(scene.getWidth()) + "x" + lightSize(scene.getHeight())
-                + "\nlights " + (lit ? lightCount : 0) + "/" + lightLimit() + " of " + (tap == null ? 0 : tap.data.size / LightTap.stride)
+                + "\nlights " + (lit ? lightCount : 0) + "/" + lightLimit() + " of " + (tap == null ? 0 : tap.data.size / LightTap.stride - plainRecorded) + (plainRecorded > 0 ? " + " + plainRecorded + " plain" : "")
                 + ", radius " + (lightCount > 0 ? Math.round(radii / lightCount / 8f * 10f) / 10f : 0f) + " tiles"
-                + (squaresDrawn > 0 ? ", " + Math.round(squareLights / (float)squaresDrawn * 10f) / 10f + " a square" : "")
+                + (squaresDrawn > 0 ? ", " + Math.round(squareLights / (float)squaresDrawn * 10f) / 10f + " a square, most " + squareMost + (squaresSplit > 0 ? ", split " + squaresSplit : "") + (squaresFull > 0 ? ", full " + squaresFull : "") : "")
                 + "\nground lights " + (tap == null ? 0 : tap.ground.size / LightTap.groundStride) + ", units " + unitsShaded + " + " + unitShades.drawn();
         }
-        squaresDrawn = squareLights = 0;
+        squaresDrawn = squareLights = squaresSplit = squaresFull = squareMost = 0;
     }
 
     /** Runs the light shader into the raw buffer; the caller then blurs raw into its own target. */
@@ -1169,7 +1288,10 @@ public class Scene{
      *              nothing: the picture stays the same. With more than a few dozen units in view this is not tried.
      */
     private void blitByLights(Texture source, Shader shader, int w, int h, int count, float wide, boolean units){
-        if(count <= 4 || w < squaresX * 4 || h < squaresY * 4 || !Core.settings.getBool(ShaderMod.devSquares, true)){
+        int cap = lightLimit();
+        boolean tiny = w < squaresX * 4 || h < squaresY * 4;
+        // all at once: few lights, or all of them fit in one draw and the squares are switched off
+        if(count <= 4 || (count <= cap && (tiny || !Core.settings.getBool(ShaderMod.devSquares, true)))){
             Draw.blit(source, shader);
             return;
         }
@@ -1189,16 +1311,43 @@ public class Scene{
         units &= spotCount <= 48 && Core.settings.getBool("mshaders-unit-skip", true);
         // what is drawn of a unit, to spare: the picture of the units is read between its pixels (it is half the size of the screen)
         float pad = units ? 4f + 3f * cw / Math.max(unitShades.texture().width, 1) : 0f;
+        // The squares to draw (squareStack). A square more lights reach than one draw takes (the light limit) is cut
+        // into four, up to maxSplits times, down to squares of 4 pixels; it then looks only at the lights that reached
+        // the square it was cut from (kept in reachPool). One that is still too full keeps the strongest - the frame's
+        // list goes strongest first (pickLights) - and the ones left out of it are remembered (cutThis): next frame they
+        // rank a little lower, so that two lights of about the same strength do not take turns at that place.
+        // A picture too small to cut up is drawn as one square with the strongest that reach it.
+        int todo = 0;
+        // (at most this many squares are cut up a pass: every cut adds three draws)
+        int splitsLeft = squaresX * squaresY * 3, topsLeft = tiny ? 1 : squaresX * squaresY;
+        reachUsed = 0;
+        if(tiny){
+            todo = pushSquare(todo, 0, 0, w, h, maxSplits, -1, 0);
+        }else{
+            for(int sy = squaresY - 1; sy >= 0; sy--){
+                for(int sx = squaresX - 1; sx >= 0; sx--){
+                    todo = pushSquare(todo, w * sx / squaresX, h * sy / squaresY, w * (sx + 1) / squaresX, h * (sy + 1) / squaresY, 0, -1, 0);
+                }
+            }
+        }
         try{
-            for(int sy = 0; sy < squaresY; sy++){
-                int y0 = h * sy / squaresY, y1 = h * (sy + 1) / squaresY;
-                // (half a tile to spare: on a phone the shader's own arithmetic is coarser than this one)
-                float low = cy + ch * y0 / h - 4f, top = cy + ch * y1 / h + 4f;
-                for(int sx = 0; sx < squaresX; sx++){
-                    int x0 = w * sx / squaresX, x1 = w * (sx + 1) / squaresX;
+            while(todo > 0){
+                todo--;
+                int e = todo * squareInts;
+                int x0 = squareStack[e], y0 = squareStack[e + 1], x1 = squareStack[e + 2], y1 = squareStack[e + 3], depth = squareStack[e + 4];
+                int from = squareStack[e + 5], many = squareStack[e + 6];
+                // what came after the list this square looks at belongs to squares already drawn
+                reachUsed = from < 0 ? 0 : from + many;
+                int listed = from < 0 ? count : many;
+                {
+                    // (half a tile to spare: on a phone the shader's own arithmetic is coarser than this one)
+                    float low = cy + ch * y0 / h - 4f, top = cy + ch * y1 / h + 4f;
                     float left = cx + cw * x0 / w - 4f, right = cx + cw * x1 / w + 4f;
+                    if(from < 0) topsLeft--;
                     squareCount = 0;
-                    for(int i = 0; i < count; i++){
+                    int reached = 0, start = reachUsed, shotsReached = 0;
+                    for(int j = 0; j < listed; j++){
+                        int i = from < 0 ? j : reachPool[from + j];
                         int o = i * 4;
                         float r = lightData[o + 2] * wide, code = lightColors[o + 3];
                         // a light that hangs "high" up reaches further along the ground: as far as  sqrt(r * r + 2 * r * high)
@@ -1206,6 +1355,39 @@ public class Scene{
                         float high = code >= 1000f ? (code - 1000f) % 100f : 0f;
                         float dx = Math.max(Math.max(left - lightData[o], lightData[o] - right), 0f), dy = Math.max(Math.max(low - lightData[o + 1], lightData[o + 1] - top), 0f);
                         if(dx * dx + dy * dy > r * r + 2f * r * high) continue;
+                        if(reachPool.length <= start + reached) reachPool = java.util.Arrays.copyOf(reachPool, Math.max(reachPool.length * 2, 256));
+                        reachPool[start + reached++] = i;
+                        if(i >= baseInList) shotsReached++;
+                    }
+                    boolean full = reached > cap;
+                    // (every top square not drawn yet keeps three cuts of the pass's for itself: the squares go one
+                    // after another, and the first crowded one took them all, its neighbours left with none)
+                    if(full && depth < maxSplits && splitsLeft > topsLeft * 3 && x1 - x0 >= 8 && y1 - y0 >= 8){
+                        splitsLeft--;
+                        // the four quarters look only at the lights that reached this square
+                        reachUsed = start + reached;
+                        int mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+                        todo = pushSquare(todo, x0, y0, mx, my, depth + 1, start, reached);
+                        todo = pushSquare(todo, mx, y0, x1, my, depth + 1, start, reached);
+                        todo = pushSquare(todo, x0, my, mx, y1, depth + 1, start, reached);
+                        todo = pushSquare(todo, mx, my, x1, y1, depth + 1, start, reached);
+                        squaresSplit++;
+                        continue;
+                    }
+                    // Too full and not to be cut further: the strongest, but the shots keep an eighth of the places as
+                    // they do in the frame's list (the list goes the base's lights first, so the shots were the ones left
+                    // out - all of them). The ones left out are remembered (cutThis).
+                    int shotRoom = full ? Math.min(shotsReached, cap / 8) : shotsReached, baseRoom = full ? cap - shotRoom : reached;
+                    if(full) squaresFull++;
+                    for(int j = 0; j < reached; j++){
+                        int i = reachPool[start + j];
+                        boolean shot = i >= baseInList;
+                        if(shot ? shotRoom-- <= 0 : baseRoom-- <= 0){
+                            cutThis.add(slotPlace[i]);
+                            droppedHere.add(i);
+                            continue;
+                        }
+                        int o = i * 4;
                         int k = squareCount * 4;
                         System.arraycopy(lightData, o, squareData, k, 4);
                         System.arraycopy(lightColors, o, squareColors, k, 4);
@@ -1224,9 +1406,16 @@ public class Scene{
                     }
                     Gl.scissor(x0, y0, x1 - x0, y1 - y0);
                     Draw.blit(source, shader);
+                    // the lights left out of this full square: painted plain within it (as paintPlain paints the ones
+                    // left out of the frame's list) - else they stopped at its edge, in a hard square
+                    if(droppedHere.size > 0){
+                        if(lightMode == 0) paintDropped();
+                        droppedHere.clear();
+                    }
                     squareIndex++;
                     squaresDrawn++;
                     squareLights += squareCount;
+                    squareMost = Math.max(squareMost, squareCount);
                 }
             }
         }finally{
@@ -1257,8 +1446,39 @@ public class Scene{
         lightOpen = was;
     }
 
+    /** The lights of the list left out of the square being drawn (blitByLights). */
+    private final arc.struct.IntSeq droppedHere = new arc.struct.IntSeq();
+    /** The light pass is run while the frame's queue is played back (lampLight): the sprite batch is sorting. */
+    private boolean lightsInFrame;
+
+    /**
+     * The lights left out of a full square, as plain glows (no blocks in their way) into what is being drawn, within the
+     * square's scissor - the same glow paintPlain gives a light left out of the frame's list.
+     */
+    private void paintDropped(){
+        if(plainRegion == null || Core.settings.getBool("mshaders-test-noplain", false)) return;
+        Draw.flush();
+        if(lightsInFrame) Draw.sort(false);
+        Blending previous = Draw.getBlend();
+        Draw.blend(addBlend);
+        for(int j = 0; j < droppedHere.size; j++){
+            int k = droppedHere.get(j) * 4;
+            float r = lightData[k + 2], code = lightColors[k + 3];
+            float high = code >= 1000f ? (code - 1000f) % 100f : 0f;
+            float a = Math.min(lightData[k + 3], 1f) * (high > 0f ? r / (r + high) : 1f), reach = high > 0f ? (float)Math.sqrt(r * r + 2f * r * high) : r;
+            Draw.color(lightColors[k] * a, lightColors[k + 1] * a, lightColors[k + 2] * a, 0f);
+            Draw.rect(plainRegion, lightData[k], lightData[k + 1], reach * 2f, reach * 2f);
+        }
+        Draw.color();
+        Draw.flush();
+        Draw.blend(previous);
+        if(lightsInFrame) Draw.sort(true);
+        // (the squares are drawn without blending)
+        Blending.disabled.apply();
+    }
+
     private void lightPass(FrameBuffer target, int w, int h, int mode){
-        Clock.begin(mode == 1 ? "aim" : "light");
+        Clock.begin(mode == 1 ? "aim" : lightOpen ? "light-air" : mode == 3 ? "light-near" : "light");
         lightMode = mode;
         rawLight(w, h, mode);
         Clock.begin("blur");
@@ -1268,6 +1488,62 @@ public class Scene{
         target.end();
         Clock.end();
         Clock.end();
+    }
+
+    /**
+     * Bright maps: the lights in view that got no place under the light limit (pickLights), painted into the light
+     * picture as plain glows - with the same colour, strength and fall-off as the light shader gives them, only not
+     * stopped by blocks. Before, they were left out and simply went dark: in a base with more lights than places the
+     * weakest lamps had no light at all ("other big maps will not look right"). Dark maps do the same in
+     * drawGameLighting.
+     * @param inFrame called while the frame's queue is being played back (the sprite batch is sorting)
+     */
+    private void paintPlain(FrameBuffer target, boolean inFrame){
+        plainPainted = 0;
+        // (test: mshaders-test-noplain - left out, as before)
+        if(tap == null || plainRegion == null || Core.settings.getBool("mshaders-test-noplain", false)) return;
+        float[] d = tap.data.items;
+        int n = Math.min(tap.data.size / LightTap.stride, scores.length);
+        Draw.flush();
+        if(inFrame) Draw.sort(false);
+        Blending previous = Draw.getBlend();
+        target.begin();
+        Draw.blend(addBlend);
+        for(int i = 0; i < n; i++){
+            if(scores[i] < 0f || chosen[i]) continue;
+            int o = i * LightTap.stride;
+            // a light that hangs in the air (a shield's dome, the glow of a flying unit) as the light shader has it:
+            // weaker by r / (r + height), and reaching as far as the slanted distance allows (sqrt(r^2 + 2 r height))
+            float r = d[o + 2], high = d[o + 7] > 0f ? Math.min(d[o + 7], 99f) : 0f;
+            float a = Math.min(d[o + 6], 1f) * (high > 0f ? r / (r + high) : 1f), reach = high > 0f ? (float)Math.sqrt(r * r + 2f * r * high) : r;
+            Draw.color(d[o + 3] * a, d[o + 4] * a, d[o + 5] * a, 0f);
+            Draw.rect(plainRegion, d[o], d[o + 1], reach * 2f, reach * 2f);
+            plainPainted++;
+        }
+        // the power lines (LightTap.beams): a band of glow along each line - across it the same fall-off as a round light
+        // (the middle column of the round glow), each end rounded off with half of it
+        float[] b = tap.beams.items;
+        int beams = tap.beams.size / LightTap.beamStride;
+        float cx = Core.camera.position.x, cy = Core.camera.position.y, hw = Core.camera.width / 2f, hh = Core.camera.height / 2f;
+        for(int i = 0; i < beams; i++){
+            int o = i * LightTap.beamStride;
+            float x = b[o], y = b[o + 1], x2 = b[o + 2], y2 = b[o + 3], half = b[o + 4], a = Math.min(b[o + 8], 1f);
+            if(Math.max(x, x2) < cx - hw - half || Math.min(x, x2) > cx + hw + half || Math.max(y, y2) < cy - hh - half || Math.min(y, y2) > cy + hh + half) continue;
+            float len = arc.math.Mathf.dst(x, y, x2, y2);
+            if(len < 0.01f || !(half > 0f) || !(a > 0f)) continue;
+            float angle = arc.math.Angles.angle(x, y, x2, y2), ex = (x2 - x) / len * half / 2f, ey = (y2 - y) / len * half / 2f;
+            Draw.color(b[o + 5] * a, b[o + 6] * a, b[o + 7] * a, 0f);
+            Draw.rect(beamMiddle, (x + x2) / 2f, (y + y2) / 2f, len, half * 2f, angle);
+            Draw.rect(beamEnd, x - ex, y - ey, half, half * 2f, angle);
+            Draw.rect(beamEnd, x2 + ex, y2 + ey, half, half * 2f, angle + 180f);
+        }
+        Draw.color();
+        Draw.flush();
+        Draw.blend(previous);
+        target.end();
+        if(inFrame) Draw.sort(true);
+        // the passes around this one are drawn without blending
+        Blending.disabled.apply();
     }
 
     /**
@@ -1401,6 +1677,7 @@ public class Scene{
         Blending.disabled.apply();
         lightOpen = true;
         lightPass(open, w, h, mode);
+        if(mode == 0) paintPlain(open, false);
         lightOpen = false;
         airBase = base;
         airPlain = mode == 0;
@@ -1487,53 +1764,275 @@ public class Scene{
         Draw.rect(icon, unit.x, unit.y, unit.rotation - 90f);
     }
 
-    /** Copies the recorded lights that reach the screen into the shader arrays; if there are too many, the strongest stay. */
+    /** How many lights of each group (LightTap.shot, base: 0, 1) pickLights has taken, how many were in view, how many places each had. */
+    private final int[] placed = new int[2];
+    private final int[] seen = new int[2], room = new int[2];
+    private final long[] cut = new long[2];
+    /**
+     * The order of the lights in view: the score (its float bits, which sort as the float for numbers of one sign) in
+     * the upper half, a hash of where the light is in the lower - no two lights in different places tie, and the order
+     * does not depend on the order the lights were reported in.
+     */
+    private long[] order = new long[0], cutOrder = new long[0];
+    private boolean onePool, oldPick;
+    /** Where the lights stood that had a place in the frame before (pickLights runs more than once a frame: the last). */
+    private arc.struct.IntSet shownLast = new arc.struct.IntSet(), shownThis = new arc.struct.IntSet();
+    private long shownFrame = -1;
+    /** How much stronger a light counts for keeping the place it had in the frame before. */
+    private static final float keepPlace = 1.15f;
+
+    /** The group of a recorded light: 0 = shots and effects, 1 = the base (LightTap.shot, base). */
+    private int groupOf(float[] d, int i){
+        return onePool ? 1 : Math.round(d[i * LightTap.stride + 8]);
+    }
+
+    /**
+     * A number for where a light is. Mixed, not x * 31 + y: that is linear, and two lights a fixed step apart on the
+     * tile grid ((600, 600) and (592, 848)) got the same number - and, as strong as each other, tied again.
+     */
+    private static int placeOf(float[] d, int o){
+        int h = mix(Float.floatToIntBits(d[o]));
+        return mix(h + Float.floatToIntBits(d[o + 1]));
+    }
+
+    /** murmur3's finalizer: every bit of the input moves every bit of the output. */
+    private static int mix(int h){
+        h ^= h >>> 16;
+        h *= 0x85ebca6b;
+        h ^= h >>> 13;
+        h *= 0xc2b2ae35;
+        h ^= h >>> 16;
+        return h;
+    }
+
+    // test (mshaders-test-lightlog): how often a light of the base that had a place loses it the very next frame
+    private arc.struct.IntSet shownBefore = new arc.struct.IntSet(), shownNow = new arc.struct.IntSet();
+    private long blinkFrame = -1;
+    private int blinks, back, blinkFrames;
+    private final arc.struct.IntIntMap lostAt = new arc.struct.IntIntMap();
+
+    private void countBlinks(float[] d, int n){
+        long frame = Core.graphics.getFrameId();
+        if(frame == blinkFrame || !Core.settings.getBool("mshaders-test-lightlog", false)) return;
+        blinkFrame = frame;
+        shownNow.clear();
+        for(int i = 0; i < n; i++){
+            int o = i * LightTap.stride;
+            if(scores[i] >= 0f && d[o + 8] > 0.5f && chosen[i]){
+                int key = placeOf(d, o);
+                shownNow.add(key);
+                // back within half a second of losing its place: a blink
+                if(lostAt.containsKey(key)){
+                    if(frame - lostAt.get(key, 0) <= 30) back++;
+                    lostAt.remove(key, 0);
+                }
+            }
+        }
+        // a spot with a light in view of which none has a place now, though one had in the frame before
+        for(int i = 0; i < n; i++){
+            int o = i * LightTap.stride;
+            if(scores[i] < 0f || d[o + 8] < 0.5f || chosen[i]) continue;
+            int key = placeOf(d, o);
+            if(shownBefore.contains(key) && !shownNow.contains(key) && !lostAt.containsKey(key)){
+                blinks++;
+                lostAt.put(key, (int)frame);
+            }
+        }
+        var t = shownBefore;
+        shownBefore = shownNow;
+        shownNow = t;
+        if(++blinkFrames >= 60){
+            Log.info("[mshaders] lights: base @ of @ in view, shots @ of @, painted plain @ + power lines @, base lights that lost their place: @, that came back within 30 frames: @ (in @ frames)",
+                placed[1], seen[1], placed[0], seen[0], plainPainted, tap.beams.size / LightTap.beamStride, blinks, back, blinkFrames);
+            blinks = back = blinkFrames = 0;
+            if(lostAt.size > 4000) lostAt.clear();
+        }
+    }
+
+    /**
+     * The threshold for one group of lights (1 = the base, 0 = shots): the order of the room-th strongest of the lights
+     * of that group in view; -1 (below every light) if they all fit.
+     */
+    private long cutOf(float[] d, int n, int group, int count, int room){
+        if(count <= room) return -1L;
+        if(room <= 0) return Long.MAX_VALUE;
+        if(cutOrder.length < count) cutOrder = new long[count * 2];
+        int m = 0;
+        for(int i = 0; i < n; i++){
+            if(scores[i] >= 0f && groupOf(d, i) == group) cutOrder[m++] = order[i];
+        }
+        java.util.Arrays.sort(cutOrder, 0, m);
+        return m <= room ? -1L : cutOrder[m - room];
+    }
+
+    /** Lights picked this time (indices into tap.data), their rank keys, and the order to write them in. */
+    private int[] picked = new int[64], slotOf = new int[64], sortTemp = new int[64];
+    private long[] rankOrder = new long[64];
+
+    /**
+     * How many lights a frame takes at most. The shaders take a list of at most shaderLights a draw - but every pass
+     * that goes through the list is drawn square by square, each square with only the lights that reach it
+     * (blitByLights). So the limit is one of a square, not of the frame: the light limit setting is now the most a
+     * square takes. On a PC a frame takes twice the setting; on a phone, as before, the setting (a frame's worth of
+     * lights, each walked to through the blocks, is the slowest step there). Lights beyond are painted plain
+     * (paintPlain, drawGameLighting).
+     * Twice, not more: every pixel of a square goes through every light of the square. At eight times the setting
+     * (2048 with 256), a big lit base zoomed out on a dark map had two hundred lights a square and ran at 8 fps ("now the
+     * graphics card can't take it - Mindustry at 100% GPU"); measured on such a base (the engage save, 1900 lit
+     * buildings, 2560x1009, dark): twice costs what the old frame limit did (25.8 against 24-25 ms a frame), four times
+     * 10 ms more.
+     * A setting below 64 stays what it was, the most a frame takes: it is there to make the lights cheaper, and with 16
+     * a square the squares were cut up hundreds of times a frame - half the frames per second of before.
+     * (test: mshaders-test-framecap - the frame takes only the setting's worth, as before; mshaders-test-framemul - how
+     * many times the setting)
+     */
+    private int frameLights(){
+        int limit = lightLimit();
+        if(onePool || Vars.mobile || limit < 64 || Core.settings.getBool("mshaders-test-framecap", false)) return limit;
+        return Math.min(limit * Math.max(Core.settings.getInt("mshaders-test-framemul", 2), 1), 2048);
+    }
+
+    private void ensureLights(int count){
+        if(lightData.length >= count * 4) return;
+        lightData = new float[count * 8];
+        lightColors = new float[count * 8];
+    }
+
+    /** slotOf[0 .. count) sorted so that rankOrder[slotOf[s]] goes from the largest down (a merge sort: no boxing, stable). */
+    private void sortByRank(int count){
+        if(sortTemp.length < count) sortTemp = new int[count * 2];
+        int[] a = slotOf, b = sortTemp;
+        for(int width = 1; width < count; width *= 2){
+            for(int lo = 0; lo < count; lo += width * 2){
+                int mid = Math.min(lo + width, count), hi = Math.min(lo + width * 2, count), i = lo, j = mid, k = lo;
+                while(i < mid && j < hi) b[k++] = rankOrder[a[i]] >= rankOrder[a[j]] ? a[i++] : a[j++];
+                while(i < mid) b[k++] = a[i++];
+                while(j < hi) b[k++] = a[j++];
+            }
+            int[] t = a;
+            a = b;
+            b = t;
+        }
+        if(a != slotOf) System.arraycopy(a, 0, slotOf, 0, count);
+    }
+
+    /**
+     * Copies the recorded lights that reach the screen into the shader arrays; if there are too many, the strongest
+     * stay - the lights of the base and those of shots each in places of their own.
+     */
     private void pickLights(){
+        // (test: the lights chosen the way they were before: one pool, the old order)
+        oldPick = Core.settings.getBool("mshaders-test-oldpick", false);
+        onePool = oldPick;
+        long frame = Core.graphics.getFrameId();
+        if(frame != shownFrame){
+            shownFrame = frame;
+            var t = shownLast;
+            shownLast = shownThis;
+            shownThis = t;
+            var c = cutLast;
+            cutLast = cutThis;
+            cutThis = c;
+            cutThis.clear();
+        }
         float[] d = tap.data.items;
         int n = tap.data.size / LightTap.stride;
         float cx = Core.camera.position.x, cy = Core.camera.position.y, hw = Core.camera.width / 2f, hh = Core.camera.height / 2f;
-        if(scores.length < n){
+        if(scores.length < n || order.length < n){
             scores = new float[n * 2];
             chosen = new boolean[n * 2];
+            order = new long[n * 2];
         }
-        int visible = 0;
+        for(int g = 0; g < 2; g++) placed[g] = seen[g] = 0;
+        plainRecorded = 0;
+        for(int i = 0; i < n; i++) if(d[i * LightTap.stride + 8] > 1.5f) plainRecorded++;
         for(int i = 0; i < n; i++){
             int o = i * LightTap.stride;
             float r = d[o + 2];
             // lights just outside the view still count: their light, and for the deepening their wider surroundings
             float reach = r * 2.8f;
             boolean inView = Math.abs(d[o] - cx) < hw + reach && Math.abs(d[o + 1] - cy) < hh + reach;
-            // (lights of the same strength - a base full of the same block - are told apart by where they are, by a hair:
-            // taken in the order they were reported, which changes from frame to frame, the ones at the limit got in
-            // and out by turns, and blinked)
-            int hash = ((int)d[o] * 73856093) ^ ((int)d[o + 1] * 19349663);
-            hash ^= hash >>> 13;
-            hash *= 0x5bd1e995;
-            float tie = ((hash >>> 8) & 0xffff) / 65535f;
-            scores[i] = inView ? r * d[o + 6] * (1f + 0.0002f * tie) : -1f;
-            if(inView) visible++;
+            if(!inView){
+                scores[i] = -1f;
+                continue;
+            }
+            // Lights of the same strength - a base full of the same block, the glow along every power line - are told
+            // apart by where they are (taken in the order they were reported, which changes from frame to frame, the
+            // ones at the limit got in and out by turns, and blinked). That was once a hair added to the score, too
+            // small for a float to hold: in a big base hundreds of lights along the power lines still tied, and a few
+            // of them blinked every frame. Now the place decides whenever the scores are equal.
+            // A light that had a place in the frame before keeps it against one only a little stronger: the light of
+            // a working block grows and falls a little, and one at the limit went off and on with it.
+            int place = placeOf(d, o);
+            if(oldPick){
+                // (test: the choice as it was - a hair of the place added to the score, ties in the order reported)
+                int h = ((int)d[o] * 73856093) ^ ((int)d[o + 1] * 19349663);
+                h ^= h >>> 13;
+                h *= 0x5bd1e995;
+                scores[i] = r * d[o + 6] * (1f + 0.0002f * (((h >>> 8) & 0xffff) / 65535f));
+                order[i] = (long)Float.floatToIntBits(scores[i]) << 32;
+            }else{
+                float score = r * d[o + 6] * (shownLast.contains(place) ? keepPlace : 1f);
+                scores[i] = score;
+                order[i] = ((long)Float.floatToIntBits(score) << 32) | (place & 0xffffffffL);
+            }
+            // (a light the game reported with no number for its strength (NaN) takes no place and is not counted)
+            if(!(scores[i] >= 0f)) scores[i] = -1f;
+            // (plain glow - LightTap.addPlain - takes no place: left unchosen, it is painted plain)
+            else if(groupOf(d, i) < 2) seen[groupOf(d, i)]++;
         }
-        int limit = lightLimit();
-        float cut = -0.5f;
-        if(visible > limit){
-            // threshold = score of the limit-th strongest; a partial selection is enough at these sizes
-            float[] copy = new float[n];
-            System.arraycopy(scores, 0, copy, 0, n);
-            java.util.Arrays.sort(copy);
-            cut = copy[n - limit];
-        }
-        // Two rounds, so the strongest always get in: first every light stronger than the threshold, then lights exactly
-        // at the threshold until the places are used up. (One round in recording order was a bug: in a busy base many weak
-        // lights of the same strength are reported first and took every place, and the lamps were left out - but only
-        // while enough of them were in view, so the lamp light switched on and off with the zoom.)
-        lightCount = 0;
+        // The places are shared out between the groups, and the base gets the same number of places whether anything
+        // is firing or not: at most all but an eighth of the limit. In one pool, by strength, a shot's light is often
+        // stronger than a lamp's - in a base with more lights than places every volley pushed the weakest lamps out and
+        // they came back after it, so the lights of the base blinked with the shooting ("every time a gun fires the
+        // lights of the buildings go off and on again"). The share is kept even with nothing firing; else the first shot
+        // would take it back. (Lights left without a place are not lost: they are painted as plain round glows, not
+        // stopped by blocks - paintPlain, and drawGameLighting on dark maps. Power lines are not among them at all:
+        // LightTap.beams.)
+        int limit = frameLights(), share = onePool ? limit : limit - limit / 8;
+        room[1] = Math.min(seen[1], share);
+        room[0] = Math.min(seen[0], limit - room[1]);
+        for(int g = 0; g < 2; g++) cut[g] = cutOf(d, n, g, seen[g], room[g]);
+        // Two rounds a group: every light above the threshold, then the ones exactly at it (the same place and
+        // strength twice: two lights reported on one spot) until the places are used up.
+        shownThis.clear();
         for(int i = 0; i < n; i++) chosen[i] = false;
-        for(int round = 0; round < 2; round++){
-            for(int i = 0; i < n && lightCount < limit; i++){
-                if(chosen[i] || scores[i] < 0f) continue;
-                if(round == 0 ? scores[i] <= cut : scores[i] < cut) continue;
+        int taken = 0;
+        for(int pass = 0; pass < 4; pass++){
+            int group = pass < 2 ? 1 : 0, round = pass % 2;
+            for(int i = 0; i < n && placed[group] < room[group]; i++){
+                if(chosen[i] || scores[i] < 0f || groupOf(d, i) != group) continue;
+                if(round == 0 ? order[i] <= cut[group] : order[i] != cut[group]) continue;
                 chosen[i] = true;
+                placed[group]++;
+                shownThis.add(placeOf(d, i * LightTap.stride));
+                if(picked.length <= taken) picked = java.util.Arrays.copyOf(picked, Math.max(taken * 2, 64));
+                picked[taken++] = i;
+            }
+        }
+        // The list goes strongest first - the base's lights, then the shots', each from strongest to weakest - so that
+        // where a square of a pass has room for fewer than reach it (blitByLights), the weakest are the ones left out.
+        // (The order of the frame's lights was the order they were reported in.)
+        if(rankOrder.length < taken) rankOrder = new long[taken * 2];
+        if(slotOf.length < taken) slotOf = new int[taken * 2];
+        for(int t = 0; t < taken; t++){
+            int i = picked[t];
+            // the base's above every shot's: the group in a bit above the order (orders are below 2^63; shifted, below 2^61)
+            // a light that got no place in a square still too full last frame ranks a little lower (blitByLights, cutThis):
+            // one of about the same strength that had the place keeps it
+            float s = scores[i] / (cutLast.contains(placeOf(d, i * LightTap.stride)) ? keepPlace : 1f);
+            rankOrder[t] = ((((long)Float.floatToIntBits(s) << 32) | (order[i] & 0xffffffffL)) >>> 2) | (groupOf(d, i) == 1 ? 1L << 62 : 0L);
+        }
+        for(int t = 0; t < taken; t++) slotOf[t] = t;
+        sortByRank(taken);
+        ensureLights(taken);
+        if(slotPlace.length < taken) slotPlace = new int[taken * 2];
+        lightCount = 0;
+        for(int s = 0; s < taken; s++){
+            int i = picked[slotOf[s]];
+            {
                 int o = i * LightTap.stride, k = lightCount * 4;
+                slotPlace[lightCount] = placeOf(d, o);
                 lightData[k] = d[o];
                 lightData[k + 1] = d[o + 1];
                 lightData[k + 2] = d[o + 2];
@@ -1550,6 +2049,9 @@ public class Scene{
                 lightCount++;
             }
         }
+        // the list goes the base's lights first: where the shots' begin (blitByLights)
+        baseInList = placed[1];
+        countBlinks(d, n);
     }
 
     /**
@@ -1629,6 +2131,13 @@ public class Scene{
         if(glossy != null) glossy.bind(7);
         set(s, "u_gloss", 7);
         set(s, "u_glossy", glossy != null ? 1f : 0f);
+        // what the shots and effects added this frame: at night they keep their own colour (they shine by themselves)
+        // (texture unit 8: there are at least 16 on a computer; a phone may have only 8, 0..7 - there, not)
+        boolean added = glowFrame == Core.graphics.getFrameId() && ownGlowUsable() && !Core.settings.getBool("mshaders-test-noown", false);
+        if(added) glow.getTexture().bind(8);
+        // (unit 0 when it is not there: a sampler pointed at a unit the card has not got is an error every frame)
+        set(s, "u_added", added ? 8 : 0);
+        set(s, "u_addedNow", added ? 1f : 0f);
         set(s, "u_rain", Wetness.raining);
         set(s, "u_unitWet", Wetness.on() ? Wetness.wet : 0f);
         // blocks with a normal map: their shading was laid on in the middle of the frame (shapePass); here the map only
@@ -1640,8 +2149,17 @@ public class Scene{
             normals.getTexture().bind(4);
             set(s, "u_surface", 4);
         }
-        // leave texture unit 0 active, the sprite batch relies on it
-        scene.getTexture().bind(0);
+        // leave texture unit 0 active, the sprite batch relies on it (and with the world picture on it: the smeared one
+        // when there is motion blur)
+        (shownWorld != null ? shownWorld : scene.getTexture()).bind(0);
+    }
+
+    private static int textureUnits = -1;
+
+    /** Can the post shader read a ninth texture (what the shots and effects added): more than 8 texture units. */
+    static boolean ownGlowUsable(){
+        if(textureUnits < 0) textureUnits = Math.min(Gl.getInt(Gl.maxTextureImageUnits), Gl.getInt(Gl.maxCombinedTextureImageUnits));
+        return textureUnits > 8;
     }
 
     // Shader.setUniform* throws for a uniform the GLSL compiler removed, so check first
