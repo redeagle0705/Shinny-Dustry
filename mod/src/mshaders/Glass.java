@@ -66,7 +66,8 @@ public class Glass{
     private static final Blending over = new Blending(Gl.one, Gl.oneMinusSrcAlpha, Gl.one, Gl.oneMinusSrcAlpha);
     private static final Seq<Building> heads = new Seq<>();
     /** Conduits drawn this frame whose end cap is to go over their liquid (drawBlocks). */
-    private static final Seq<Conduit.ConduitBuild> capped = new Seq<>();    private static int drawnBlocks, drawnHeads, lastHeads;
+    private static final Seq<Conduit.ConduitBuild> capped = new Seq<>();
+    private static final float[] glintPos = new float[48], glintCol = new float[48];    private static int drawnBlocks, drawnHeads, lastHeads;
 
     // the turret being drawn (read by the shader's apply()): its middle, how far its liquid has slopped (world units), how hard it ripples
     private static float centerX, centerY, sloshX, sloshY, ripple;
@@ -425,6 +426,14 @@ public class Glass{
                     setUniformf("u_strength", ShaderMod.percent(ShaderMod.glassStrength, 100));
                     setUniformf("u_center", centerX, centerY);
                     setUniformf("u_slosh", sloshX, sloshY, ripple);
+                    // the strongest lights of the frame, for their glints on the glass
+                    int n = Scene.active != null ? Scene.active.strongLights(glintPos, glintCol, 12) : 0;
+                    if(hasUniform("u_glintCount")) setUniformi("u_glintCount", n);
+                    // (GL lists array uniforms as "name[0]")
+                    if(n > 0 && (hasUniform("u_glints[0]") || hasUniform("u_glints"))){
+                        setUniform4fv("u_glints", glintPos, 0, n * 4);
+                        setUniform4fv("u_glintColors", glintCol, 0, n * 4);
+                    }
                 }
             };
             Log.info("[mshaders] glass windows: @ block(s): @", shapes.size, shapes.keys().toSeq().map(b -> b.name).toString(", "));

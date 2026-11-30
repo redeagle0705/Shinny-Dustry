@@ -17,6 +17,11 @@ uniform vec2 u_eye;         // the middle of the view, world units
 uniform float u_strength;   // the setting, 1 = as it comes
 uniform vec2 u_center;      // a turret head: its middle
 uniform vec3 u_slosh;       // a turret head: how far its liquid has slopped (world units), how hard it ripples
+// the strongest lights of the frame (Scene.strongLights): x, y, radius, opacity and their colours - each throws a glint
+// on the glass facing it, and on clear liquid ("nearby lights should shine in it")
+uniform int u_glintCount;
+uniform vec4 u_glints[12];
+uniform vec4 u_glintColors[12];
 
 varying vec4 v_color;
 varying vec4 v_mix;
@@ -151,6 +156,21 @@ void main(){
         // fuller: deeper in colour
         col *= mix(1.12, 0.92, fill);
     }
+    // Clear liquid (water and the like - not hot, not thick, not a gas) is seen through: the floor of the pipe or tank
+    // under it, lit by the light the moving surface bends into bright threads (caustics), tinted by the liquid. As a
+    // flat colour it looked "like an opaque liquid rather than water" ("the water is bland").
+    float clear = (1.0 - hot) * (1.0 - thick) * (gas ? 0.0 : 1.0) * (cold > 0.5 ? 0.6 : 1.0);
+    if(clear > 0.01){
+        float t = u_time;
+        float c1 = noise(p * 0.42 + vec2(t * 0.55, t * 0.25));
+        float c2 = noise(p * 0.58 + vec2(-t * 0.35, t * 0.5) + 5.0);
+        float caust = 1.0 - abs(c1 - c2);
+        caust = caust * caust * caust * caust * caust * caust;
+        // (a darker floor, 0.26, only made the water grey)
+        vec3 floorCol = vec3(0.42, 0.45, 0.48) * (0.9 + 0.2 * (1.0 - rim)) + vec3(0.85, 0.93, 1.0) * caust * (0.40 + 0.45 * u_day);
+        vec3 seen = floorCol * mix(vec3(1.0), liquid * 1.45, 0.55);
+        col = mix(col, seen, clear * 0.55 * (1.0 - rim * 0.7));
+    }
     // deeper in the middle (more of it to look through), thinner at the rim
     col *= mix(1.10, 0.86, (1.0 - rim) * (1.0 - rim));
     if(cold > 0.5){
@@ -205,6 +225,22 @@ void main(){
         float streak = smoothstep(0.0, 0.04, s) * (1.0 - smoothstep(0.04, 0.16, s));
         glass += vec3(1.0) * streak * 0.28 * light * (1.0 - rim * 0.5);
     }
+    // Glints of the lights nearby: on the glass, the same bright line as the sun's on the side turned to that light, in
+    // its colour, fading with the distance; on clear liquid a soft patch of it as well.
+    vec3 glint = vec3(0.0);
+    for(int i = 0; i < 12; i++){
+        if(i >= u_glintCount) break;
+        vec4 L = u_glints[i];
+        vec2 toL = L.xy - v_world;
+        float d = length(toL), reach = L.z * 1.3;
+        if(d >= reach) continue;
+        float fall = 1.0 - d / reach;
+        fall *= fall * L.w;
+        float f = dot(out_, toL / max(d, 0.001));
+        // (at first 1.3 and 0.12: right, but too faint to see by a lamp at night)
+        glint += u_glintColors[i].rgb * fall * (line * smoothstep(0.0, 0.7, f) * 3.8 + clear * (1.0 - rim) * 0.35 * a * fall);
+    }
+    glass += glint;
     glass *= u_strength;
 
     float open = m.a;

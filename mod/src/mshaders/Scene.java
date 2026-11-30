@@ -1967,6 +1967,29 @@ public class Scene{
      * Copies the recorded lights that reach the screen into the shader arrays; if there are too many, the strongest
      * stay - the lights of the base and those of shots each in places of their own.
      */
+    /**
+     * The strongest lights of the frame's list (strongest first, as pickLights leaves it - the last frame's when this
+     * frame's is not made yet), for the glints they throw on the glass of pipes and tanks (Glass.java): per light
+     * x, y, radius, opacity into pos and r, g, b, 0 into col.
+     * @return how many were copied
+     */
+    int strongLights(float[] pos, float[] col, int max){
+        int n = Math.min(Math.min(lightCount, max), Math.min(pos.length, col.length) / 4);
+        if(lightData == null || lightColors == null) return 0;
+        for(int i = 0; i < n; i++){
+            int k = i * 4;
+            pos[k] = lightData[k];
+            pos[k + 1] = lightData[k + 1];
+            pos[k + 2] = lightData[k + 2];
+            pos[k + 3] = lightData[k + 3];
+            col[k] = lightColors[k];
+            col[k + 1] = lightColors[k + 1];
+            col[k + 2] = lightColors[k + 2];
+            col[k + 3] = 0f;
+        }
+        return n;
+    }
+
     private void pickLights(){
         // (test: the lights chosen the way they were before: one pool, the old order)
         oldPick = Core.settings.getBool("mshaders-test-oldpick", false);
