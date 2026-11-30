@@ -2065,3 +2065,23 @@ powershell -ExecutionPolicy Bypass -File tools\run-test.ps1 -Mods mshaders
 - 원인(코드로 확인): mshaders-post.frag의 구름은 color = mix(color, cloud, t), t = 구름 농도 * u_cloud * (0.45 + 0.2 * 덮개). u_cloud는 진하기 설정을 곱해 200%면 2까지, 비/눈/모래폭풍으로 덮개가 오르면 t가 1.3까지 -> mix가 구름을 지나쳐 cloud*1.3 - 바닥*0.3: 밝게 빛나는 바닥일수록 반대색/더 어둡게 뒤집힌다. 구름 그림자 곱(1 - shade*0.2*u_cloud)도 혹시 몰라 0 아래로 안 가게 막음.
 - 고침: t를 0.95까지로 제한.
 - 한계: 시험 맵에서 그 초록 반전 모습 자체는 재현 못 함(날씨 없을 땐 t 최대 1.04, 날씨를 켜도 시험 맵에선 안 보였고, 맵 조명 규칙(dark=true)은 시험 맵이 통째로 까매져 못 봄). 제작자 게임에서 확인 필요.
+## 노말맵 템플릿 추가 (2026-11-30)
+- 제작자 요청: 노말맵 그리기 좋은 것 몇 개, 유닛은 cell까지.
+- 템플릿(원본 스프라이트 폴더에서 복사, sprites-override와 normals 둘 다 같은 그림 = 안 그림으로 빠짐): laser-drill(+rotator, +top), plastanium-compressor, multi-press, differential-generator, overdrive-projector, force-projector, mend-projector, nova(+leg, +base), poly, horizon, zenith.
+- 유닛 cell: nova/poly/horizon/zenith-cell을 불투명 픽셀만 흰색(투명도 유지)으로 sprites-override/units에.
+- 부품은 모드가 노말맵을 그려 주는 것만: 드릴 rotator/top은 됨. 압축기·프로젝터의 -top은 DrawRegion이 아니라(빛나는 덮개) 안 넣음.
+- 빌드 로그에서 15개 모두 "left out (not drawn yet)" 확인.
+## 둥근 파이프와 포탑 액체 노말맵 (2026-11-30)
+- 제작자 요청: reinforced 도관의 파이프 둥근 부분을 그려 넣기, 기존 conduit도 동그랗게, 웨이브·쓰나미·서브리메이트 액체 부분도.
+- 생성: tools\round-normals.ps1 (원본 스프라이트 폴더에서 모양을 읽음). 블록은 가장자리 가운데 픽셀이 투명이면 열린 쪽(레일 = 막힌 쪽): 0 직선, 1 꺾임, 2·4 T, 3 십자. 타일 가운데에서 열린 쪽마다 뻗은 중심선까지의 거리로 기울기(원통 단면, 기울기 최대 0.96).
+  - conduit-top-0..4: 타일 전체를 반지름 16.5 픽셀 관으로 새로 그림(제작자 대충 그린 것 교체).
+  - reinforced-conduit-top-0..4: 제작자의 판(플레이트)은 그대로, 비어 있거나 스프라이트의 흰 하이라이트가 그대로 남은 창 부분만 반지름 9.5 관으로 채움.
+  - wave / tsunami / sublimate 머리 노말맵: -liquid 스프라이트가 덮는 픽셀만, 액체 모양 가장자리에서 안쪽 거리로 4분원 높이를 만들고 3번 부드럽게 해서 돔(웨이브 = 캡슐, 다이아몬드 = 둥근 돔).
+- 함정: PowerShell [Math]::Min(1, 0.625)는 Min(int,int)로 1이 됨 -> 1.0으로. 변수 이름 대소문자 구분 없음($H와 $h가 같음).
+- 원본은 git HEAD에 있음. 시험: screenshots\roundpipes (물 채운 도관, 세 포탑).- 다시 만듦(제작자: 꺾인 부분 바깥 빈 곳까지 채워서 다듬었다, "중간에 이어지는 부분만 움푹 파이지 않아?"):
+  - 이음매: 가장 가까운 팔까지의 거리로 하니 두 관이 대각선을 따라 골짜기로 접혀 들어감 -> 팔들 거리를 부드러운 최소(smooth min, 폭 9픽셀)로 섞어 이어지는 곳이 둥글게 넘어감. 마주 보는 두 팔은 한 직선으로 합치고(직선이 가운데서 불룩해지던 것), 팔은 시작점 앞쪽에서만 셈(T의 막힌 쪽이 둥글어지던 것), 아무 팔도 없는 곳(꺾임 바깥)은 가운데에서의 거리.
+  - 강화 도관 창은 중심선에서 12픽셀 안만 채움 -> 꺾임의 바깥 삼각형(28픽셀)이 비고, 제작자가 다듬은 것과 투명 픽셀이 정확히 같음(0개 차이).
+  - 확인: 해 방향 조명으로 칠한 미리보기(screenshots\conduit-lit.png: 원본 / 직전 / 새것), 게임 화면 screenshots\roundpipes2.
+  - tools\round-normals.ps1: 도관은 기본, 포탑 액체 돔은 -Turrets 로.- 세 번째(제작자: "원본 conduit 덮어씌워짐", "원만하다 수준이고 실제 라인을 안 따라가서 바깥 레일이 파이프를 덮은 것처럼 보여"): 일반 conduit도 강화 도관처럼 제작자의 원본(git HEAD)을 바탕으로, 레일(불투명 회색)은 그대로 두고 레일 사이 통로(스프라이트가 투명하거나 흰 하이라이트, 중심선에서 9픽셀 안)만 통로 폭(16픽셀)에 맞는 반지름 8.5 관으로 바꿈. 이음매의 부드러운 섞음은 유지. 시험 screenshots\roundpipes3, 미리보기 screenshots\conduit-lit3.png(원본 / 직전 / 이번).- 모든 도관에 같은 방식(제작자 "좋은 거 같아. 이 방식으로 모든 conduit 종류를"): conduit, pulse-conduit, plated-conduit, reinforced-conduit의 top-0..4 모두, 지금 있는 제작자의 그림(레일·판)은 그대로 두고 통로(스프라이트 투명/흰 하이라이트, 중심선 9픽셀 안)만 반지름 8.5 관. 강화 도관도 9.5 -> 8.5로 맞춤. 투명 픽셀은 하나도 안 바뀜(다듬은 꺾임 모서리 유지). 시험 screenshots\roundpipes4, 미리보기 screenshots\conduit-lit-all.png.
+- 함정: 다른 스크립트에서 이 도구의 함수만 읽어 오다 잘못 잘라 함수가 없는 채로 픽셀마다 오류를 찍어 끝없이 도는 것처럼 보였음(제작자가 멈춤) -> 자르는 위치 고치고 ErrorActionPreference=Stop.
+- tools\round-normals.ps1: 원본 스프라이트 폴더는 -Raw 로 받음(로컬 경로를 기본값으로 두지 않음).
