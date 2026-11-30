@@ -35,18 +35,21 @@ import mindustry.world.draw.*;
  *     the heights around it on the screen (mshaders-shape.frag): a pixel faces away from its higher neighbours.
  *
  * The game draws only colour. To know, for every pixel of the screen, which way the surface there points, the maps of
- * the buildings in view are drawn a second time - only those buildings, a few sprites each - into a picture of their
- * own ({@link #draw}), sprite for sprite the way the game draws the block:
- *   - any block: its base;
- *   - a drill: then its rotator at the angle it has right now, then its top;
- *   - a conveyor: the one sprite of the shape it has (straight, bend, joins ...) and of the moment of its animation,
- *     turned the way the conveyor points and mirrored where the game mirrors it;
- *   - a block with a head that turns - a mass driver, a turret, a repair point, a build tower: its base (the sprite
- *     the game uses for it: <name>-base, or the shared block-<size> for turrets). Its head (the sprite <name>) the game
- *     draws later than the buildings, on the turret layer - so it is not part of this picture: it is drawn into a
- *     picture of its own once the game has drawn the heads ({@link #drawHeads}), turned and pushed back the way the
- *     game draws it. (The heads of tractor beams and point defence turrets the game draws with the buildings: those
- *     are drawn here, right over their base.)
+ * the buildings in view are drawn a second time - only those buildings - into a picture of their own ({@link #draw}).
+ * HOW: by letting the game draw each of those buildings once more, with a brush of the mod's own in its hand
+ * ({@link Catcher}): every sprite the game lays down - where, how large, turned how far, mirrored or not, on which
+ * layer - is caught, and where that sprite has a map, the map is laid down in its place. So a drill's rotator, a
+ * turbine, the barrels of a turret, the frame of a conveyor, a door standing open are all where the game puts them,
+ * with no rule of the mod's own for any kind of block ("read what each part has once at load, then no exceptions are
+ * needed"). Before, each kind of block had a rule of its own here, and a block the rules did not know (the water
+ * extractor, a pump and not a drill) had only its base shaded.
+ *   - What the game draws on the turret layer (the heads of turrets and mass drivers, and their parts) it draws later
+ *     than the buildings: those go into a picture of their own, laid on once the game has drawn the heads
+ *     ({@link #drawHeads}).
+ *   - Left out: sprites laid on as light (another blending: glow, heat) or see-through (a shadow, the fading copy of a
+ *     spinning sprite), and anything above the turret layer.
+ *   - Drawn a second time, a building must not change: the game's clock stands still meanwhile (Time.delta = 0: a
+ *     water extractor turns its rotator on in its draw(), and would turn twice as fast) and lights are not taken.
  * A sprite that is turned or mirrored has its directions turned and mirrored with it (both travel in the sprite's
  * colour, mshaders-normals.frag). The shading pass then reads that picture.
  *
@@ -74,17 +77,12 @@ import mindustry.world.draw.*;
  * ({@link #watched}). Its pictures come before the mod's own - unless the mod's own copy was saved later: of those
  * two, the one saved last counts. (The data folder still comes before both.) The maker's deploy script puts that file there, pointing at the folder the
  * pictures are drawn in; the jar that is published has none.
- * Sprite names: the block's name for its base; for a drill also <name>-rotator and <name>-top; for a mass driver
- * <name>-base for the base and <name> for the head; for a turret (also repair point, build tower, tractor beam, point
- * defence) the name of the base sprite the game uses - block-<size> for nearly all of them, one picture serving every
- * turret of that size - and <name> for the head; for a conveyor
- * <name>-<shape 0..6>-<frame 0..3>, or <name>-<shape> for a picture that serves all four frames. A frame without a
- * picture of its own uses the nearest frame of that shape that has one, so the shading does not blink while the belt runs.
- * A door also has <name>-open, used while it stands open; a thruster <name>-top, which turns with it; a unit factory
- * or reconstructor its frame (<name>-top, or factory-top-<size> shared by every factory of that size) and arrows
- * (factory-out-<size>, factory-in-<size>, unless the block has its own); and a block the
- * game draws as one of several sprites (the scrap walls) has one picture per sprite: <name>1, <name>2, ... - the game
- * picks one by where the building stands, and so is the map picked.
+ * Sprite names: any sprite a block draws with, by its own name - <name>, <name>-rotator, <name>-top, <name>-turbine,
+ * <name>-open, block-<size> (the base plate turrets share), factory-top-<size>, conduit-top-<shape>, scrap-wall2, ...
+ * At load the block is looked through for them ({@link #spritesOf}: its fields, its drawer, the parts of a turret).
+ * Numbered twice (a conveyor: <name>-<shape 0..6>-<frame 0..3>), a picture without the last number serves every frame
+ * (<name>-<shape>), and a frame without a picture uses the nearest frame that has one, so the shading does not blink
+ * while the belt runs.
  * Where a sprite has both kinds of map, the setting "prefer height maps" picks.
  *
  * UNITS have maps the same way, in the same folders, by the names of their sprites:
@@ -106,16 +104,6 @@ import mindustry.world.draw.*;
  * carried as a payload.
  */
 public class Surfaces{
-    /** The layers of a block other than a conveyor, in drawing order; a missing layer is null. */
-    private static final int base = 0, rotator = 1, top = 2;
-    private static final String[] suffixes = {"", "-rotator", "-top"};
-    /** The second layer of a block with a head that turns (mass driver, turrets): that head. */
-    private static final int head = 1;
-    /** The second layer of a door: the sprite it has while it stands open. Of a thruster: its top, which turns with it. */
-    private static final int ajar = 1, lid = 1;
-    /** Conveyor sprites: Conveyor.regions, "@-#1-#2" with lengths {7, 4}. */
-    private static final int beltShapes = 7, beltFrames = 4, conduitShapes = 5;
-
     /** The two kinds of picture, and the folders they are looked for in. */
     private static final int byNormal = 0, byHeight = 1;
     private static final String[] folders = {"normals", "heightmaps"};
@@ -140,30 +128,58 @@ public class Surfaces{
     /** How glossy the block being drawn is (Gloss.of): it rides along in the alpha of each sprite's colour. */
     private float shine = Gloss.plain;
 
-    /** Per block: [byNormal] and [byHeight], each with one region per sprite of the block (null without a picture). */
-    private final ObjectMap<Block, TextureRegion[][]> layers = new ObjectMap<>();
+    /** Per block: its sprites that have a map, by sprite name, each [byNormal] and [byHeight] (null without that kind). */
+    private final ObjectMap<Block, ObjectMap<String, TextureRegion[]>> layers = new ObjectMap<>();
     /** Conveyors drawn in this frame that carry items (filled by draw, used by drawCovers). */
     private final Seq<Conveyor.ConveyorBuild> carrying = new Seq<>();
     /** Buildings that one of those items reaches under (filled by drawCovers, used by eraseOver and redrawOver). */
     private final Seq<Building> over = new Seq<>();
-    /** Buildings drawn in this frame whose heads are still to come (filled by draw, used by drawHeads). */
-    private final Seq<Building> heads = new Seq<>();
-    /** True while draw() goes through the buildings in view: only then are heads noted for later. */
-    private boolean collecting;
-    /** Where the head of the building last asked about is (headOf). */
-    private float headX, headY, headDegrees;
-    /** For the moving parts of turrets (the two barrels of a duo): the place of each part sprite among the pictures of its block. */
-    private static final ObjectIntMap<TextureRegion> partSlots = new ObjectIntMap<>();
-    /** A crafter's, generator's or separator's DrawDefault and DrawRegion sprites in drawing order (drawnParts), and its slot names. */
-    private static final ObjectMap<Block, Seq<DrawBlock>> partsOf = new ObjectMap<>();
-    private static final ObjectMap<Block, String[]> partNamesOf = new ObjectMap<>();
 
-    private static int indexOf(String[] names, String name){
-        for(int i = 0; i < names.length; i++) if(name.equals(names[i])) return i;
-        return -1;
+    /** One sprite the game laid down while a building was drawn again, and the map laid down in its place. */
+    private static final class Shot{
+        TextureRegion map;
+        /** As the game handed them to its batch: the lower left corner, the point it turns about, the size (negative: mirrored). */
+        float x, y, originX, originY, width, height, degrees;
+        /** The layer the game drew it on, and how glossy its block is. */
+        float z, shine;
     }
-    /** The values a part works its place out from, one set per depth of parts within parts. */
-    private final DrawPart.PartParams[] partLevels = {new DrawPart.PartParams(), new DrawPart.PartParams(), new DrawPart.PartParams(), new DrawPart.PartParams()};
+    /** Caught for the picture of the buildings, and for the picture of the heads (drawHeads; kept until the next frame). */
+    private final Seq<Shot> shots = new Seq<>(), headShots = new Seq<>(), spare = new Seq<>();
+    private static final java.util.Comparator<Shot> shotsByLayer = (a, b) -> Float.compare(a.z, b.z);
+    /** The maps of the block being drawn again (null: catch nothing), and whether what it draws on the turret layer is wanted. */
+    private ObjectMap<String, TextureRegion[]> catching;
+    private boolean catchHeads;
+    /** Blocks the game could not draw a second time (an error in their draw()): left out from then on. */
+    private final ObjectSet<Block> broken = new ObjectSet<>();
+    private final Catcher catcher = new Catcher();
+    /** mshaders-test-surflog: the blocks already told about, and what the one being drawn lays down. */
+    private final ObjectSet<Block> told = new ObjectSet<>();
+    private StringBuilder telling;
+
+    /**
+     * The brush put in the game's hand while a building is drawn a second time: it draws nothing, it only notes each
+     * sprite (Draw.rect and all that leads to it ends here) with the layer, colour and blending set at that moment.
+     */
+    private final class Catcher extends Batch{
+        @Override
+        protected void draw(Texture texture, float[] spriteVertices, int offset, int count){
+            // shapes (Fill, Lines) and meshes: not sprites, nothing to look up
+        }
+
+        @Override
+        protected void draw(TextureRegion region, float x, float y, float originX, float originY, float width, float height, float rotation){
+            caught(region, x, y, originX, originY, width, height, rotation, z, getPackedColor(), blending);
+        }
+
+        @Override
+        protected void flush(){
+        }
+
+        @Override
+        protected void setupMatrices(){
+            // (no shader of its own to hand a projection to)
+        }
+    }
     /** The shading of the heads is laid on this much above the turret layer (Scene.queue); parts the game draws later than that are left out. */
     public static final float headPassOffset = 0.05f;
     private Texture atlas;
@@ -509,168 +525,61 @@ public class Surfaces{
         return told;
     }
 
-    /** The sprite names of a block, one per slot of its region arrays. */
-    private static String[] sprites(Block block){
-        if(block instanceof Conveyor){
-            String[] names = new String[beltShapes * beltFrames];
-            for(int i = 0; i < names.length; i++) names[i] = block.name + "-" + i / beltFrames + "-" + i % beltFrames;
-            return names;
-        }
-        // a conduit: the pipe the game lays over the liquid is one of five shapes picked by what joins it (straight, bends,
-        // joins - Conduit.topRegions, "<name>-top-0" .. "-top-4"), turned and mirrored as a conveyor is
-        if(block instanceof mindustry.world.blocks.liquid.Conduit){
-            String[] names = new String[conduitShapes];
-            for(int i = 0; i < names.length; i++) names[i] = block.name + "-top-" + i;
-            return names;
-        }
-        // rotator and top are parts of a drill; other blocks have only a base so far
-        if(block instanceof Drill) return new String[]{block.name, block.name + suffixes[rotator], block.name + suffixes[top]};
-        // a base and a head that turns: the sprite with the block's own name is the head
-        if(headed(block)){
-            Seq<String> names = Seq.with(baseName(block), block.name);
-            // a turret may be put together from parts that move on their own (DrawTurret.parts): one picture per part sprite
-            if(block instanceof Turret turret && turret.drawer instanceof DrawTurret drawer) partNames(drawer.parts, names);
-            return names.toArray(String.class);
-        }
-        // a door has a second sprite, drawn while it stands open (Door.openRegion, AutoDoor.openRegion)
-        if(block instanceof Door || block instanceof AutoDoor) return new String[]{block.name, block.name + "-open"};
-        // the top of a thruster is a sprite of its own, turned with the building (Thruster.topRegion)
-        if(block instanceof Thruster) return new String[]{block.name, block.name + "-top"};
-        // a unit factory or reconstructor: its floor, and the frame drawn over the unit being made (UnitFactory.topRegion,
-        // Reconstructor.topRegion) - two pictures, "<name>" and "<name>-top"
-        if(block instanceof mindustry.world.blocks.units.UnitFactory || block instanceof mindustry.world.blocks.units.Reconstructor){
-            // as PayloadBlock.load() finds them: a picture of the block's own if there is one, else the one every factory
-            // of that size shares ("factory-top-3", ...); the arrows are turned with the building
-            boolean in = block instanceof mindustry.world.blocks.units.Reconstructor;
-            return new String[]{block.name, shared(block, "-out", "factory-out-"), in ? shared(block, "-in", "factory-in-") : null, shared(block, "-top", "factory-top-")};
-        }
-        // a building drawn as one of several sprites, picked by where it stands (Block.variants: the scrap walls):
-        // "<name>1", "<name>2", ... as Block.load() names them - there is no sprite with the block's own name
-        if(block.variants > 0 && block.hasBuilding()){
-            String[] names = new String[block.variants];
-            for(int i = 0; i < names.length; i++) names[i] = block.name + (i + 1);
-            return names;
-        }
-        // a crafter, generator or separator drawn by a DrawBlock that lays sprites of its own over the base
-        // (DrawRegion: the steam generator's spinning "-turbine" and its "-cap", a press's "-top", ...): one picture per
-        // such sprite, by the sprite's name. Before, only the base had a map, and a turbine spinning on it was shaded
-        // with the base's directions under it - "why does the turbine's normal map look ignored?"
-        Seq<DrawBlock> drawn = drawnParts(block);
-        if(drawn != null){
-            Seq<String> names = Seq.with(block.name);
-            for(DrawBlock part : drawn){
-                if(!(part instanceof DrawRegion r) || !(r.region instanceof TextureAtlas.AtlasRegion named) || !r.region.found() || named.name == null) continue;
-                if(!names.contains(named.name, false)) names.add(named.name);
-            }
-            return names.toArray(String.class);
-        }
-        return new String[]{block.name};
-    }
-
     /**
-     * The sprites a crafter, generator or separator lays down, in the order its drawer draws them: DrawDefault (the base)
-     * and DrawRegion (a sprite of its own, maybe spinning), out of a DrawMulti and the DrawMultis in it. Null for a block
-     * drawn otherwise, or one with no DrawRegion.
+     * Every sprite that block may draw with, by name: what the block holds in its fields (region, rotatorRegion, topRegion,
+     * the regions of a conveyor or conduit, variantRegions, ...), and what its drawer holds (DrawBlock, a DrawMulti and
+     * the drawers in it, the parts of a turret and the parts within them: DrawPart) - read once, at load. Other things a
+     * block holds (the units a factory makes, the items it uses) are not looked into: their sprites are not the block's.
      */
-    private static Seq<DrawBlock> drawnParts(Block block){
-        DrawBlock drawer = block instanceof GenericCrafter b ? b.drawer
-            : block instanceof mindustry.world.blocks.power.PowerGenerator b ? b.drawer
-            : block instanceof Separator b ? b.drawer : null;
-        if(drawer == null) return null;
-        Seq<DrawBlock> out = new Seq<>();
-        flatten(drawer, out);
-        return out.contains(d -> d instanceof DrawRegion) ? out : null;
+    private static ObjectSet<String> spritesOf(Block block){
+        ObjectSet<String> names = new ObjectSet<>();
+        lookInto(block, names, new ObjectSet<>(), 0);
+        return names;
     }
 
-    private static void flatten(DrawBlock drawer, Seq<DrawBlock> out){
-        if(drawer instanceof DrawMulti multi){
-            for(DrawBlock inner : multi.drawers) flatten(inner, out);
-        }else if(drawer instanceof DrawDefault || drawer instanceof DrawRegion){
-            out.add(drawer);
-        }
-    }
-
-    /** The name of a sprite of that block: "<block><suffix>" if the game has one, else the one shared by blocks of its size. */
-    private static String shared(Block block, String suffix, String common){
-        return Core.atlas.has(block.name + suffix) ? block.name + suffix : common + block.size;
-    }
-    /** Adds the names of the sprites of those parts (and of the parts within them) and notes the place of each in partSlots. */
-    private static void partNames(Seq<DrawPart> parts, Seq<String> names){
-        for(DrawPart drawn : parts){
-            if(!(drawn instanceof RegionPart part)) continue;
-            if(part.drawRegion){
-                for(TextureRegion region : part.regions){
-                    if(!(region instanceof TextureAtlas.AtlasRegion named) || !region.found() || named.name == null) continue;
-                    int slot = names.indexOf(named.name, false);
-                    if(slot < head){
-                        slot = names.size;
-                        names.add(named.name);
-                    }
-                    partSlots.put(region, slot);
+    private static void lookInto(Object of, ObjectSet<String> names, ObjectSet<Object> seen, int depth){
+        if(of == null || depth > 8 || !seen.add(of)) return;
+        for(Class<?> c = of.getClass(); c != null && c != Object.class; c = c.getSuperclass()){
+            for(java.lang.reflect.Field field : c.getDeclaredFields()){
+                if(java.lang.reflect.Modifier.isStatic(field.getModifiers())) continue;
+                Class<?> type = field.getType();
+                if(!(TextureRegion.class.isAssignableFrom(type) || DrawBlock.class.isAssignableFrom(type) || DrawPart.class.isAssignableFrom(type)
+                    || Seq.class.isAssignableFrom(type) || (type.isArray() && !type.getComponentType().isPrimitive()))) continue;
+                Object value;
+                try{
+                    field.setAccessible(true);
+                    value = field.get(of);
+                }catch(Throwable t){
+                    continue;
                 }
+                take(value, names, seen, depth);
             }
-            partNames(part.children, names);
         }
     }
 
-    /** Does the game draw that block as a base with a head that turns on it? */
-    private static boolean headed(Block block){
-        return block instanceof MassDriver || (block instanceof Turret turret && turret.drawer instanceof DrawTurret)
-            || block instanceof TractorBeamTurret || block instanceof PointDefenseTurret || block instanceof BuildTurret || block instanceof RepairTurret;
-    }
-
-    /**
-     * Does the game draw the head of that block after the buildings, on the turret layer? Not the tractor beam and the
-     * point defence turret: their draw() never leaves the building layer.
-     */
-    private static boolean lateHead(Block block){
-        return !(block instanceof TractorBeamTurret || block instanceof PointDefenseTurret);
-    }
-
-    /**
-     * The name of the sprite the game draws as the base of such a block: "<name>-base" where the block has one of its
-     * own (mass driver), else the plate shared by all blocks of that size, "block-<size>" (DrawTurret.load, and the
-     * fallback of the baseRegion fields) - taken from the region the game has loaded, so it is whatever the game uses.
-     */
-    private static String baseName(Block block){
-        TextureRegion region = block instanceof MassDriver b ? b.baseRegion
-            : block instanceof Turret b ? ((DrawTurret)b.drawer).base
-            : block instanceof TractorBeamTurret b ? b.baseRegion
-            : block instanceof PointDefenseTurret b ? b.baseRegion
-            : block instanceof BuildTurret b ? b.baseRegion
-            : block instanceof RepairTurret b ? b.baseRegion : null;
-        return region instanceof TextureAtlas.AtlasRegion named && region.found() && named.name != null ? named.name : block.name + "-base";
-    }
-
-    /**
-     * Where the game draws the head of that building right now, into headX, headY and headDegrees. The sprite of a head
-     * points up, so it is turned by the direction it aims in - 90.
-     * @return false for a building without a head
-     */
-    private boolean headOf(Building build){
-        float aim;
-        headX = build.x;
-        headY = build.y;
-        if(build instanceof MassDriver.MassDriverBuild driver){
-            // MassDriver.MassDriverBuild.draw(): pushed back by its recoil right after a shot
-            float back = driver.reloadCounter * ((MassDriver)driver.block).knockback;
-            headX += Angles.trnsx(driver.rotation + 180f, back);
-            headY += Angles.trnsy(driver.rotation + 180f, back);
-            aim = driver.rotation;
-        }else if(build instanceof Turret.TurretBuild turret){
-            // DrawTurret.drawTurret(): at recoilOffset, turned by drawrot()
-            headX += turret.recoilOffset.x;
-            headY += turret.recoilOffset.y;
-            aim = turret.rotation;
-        }else if(build instanceof BaseTurret.BaseTurretBuild turret){
-            // TractorBeamTurret, PointDefenseTurret, BuildTurret: Draw.rect(region, x, y, rotation - 90)
-            aim = turret.rotation;
-        }else if(build instanceof RepairTurret.RepairPointBuild point){
-            aim = point.rotation;
-        }else{
-            return false;
+    private static void take(Object value, ObjectSet<String> names, ObjectSet<Object> seen, int depth){
+        if(value instanceof TextureAtlas.AtlasRegion named){
+            if(named.name != null && named.found()) names.add(named.name);
+        }else if(value instanceof DrawBlock || value instanceof DrawPart){
+            lookInto(value, names, seen, depth + 1);
+        }else if(value instanceof Object[] all){
+            for(Object one : all) take(one, names, seen, depth + 1);
+        }else if(value instanceof Seq<?> seq){
+            for(int i = 0; i < seq.size; i++) take(seq.get(i), names, seen, depth + 1);
         }
-        headDegrees = aim - 90f;
+    }
+
+    /** "conveyor-2" for "conveyor-2-3": a sprite numbered twice, without its last number (a shape, without its frame); else null. */
+    private static String unnumbered(String name){
+        int dash = name.lastIndexOf('-');
+        if(dash <= 0 || !number(name, dash + 1, name.length())) return null;
+        int before = name.lastIndexOf('-', dash - 1);
+        return before > 0 && number(name, before + 1, dash) ? name.substring(0, dash) : null;
+    }
+
+    private static boolean number(String s, int from, int to){
+        if(from >= to) return false;
+        for(int i = from; i < to; i++) if(!Character.isDigit(s.charAt(i))) return false;
         return true;
     }
 
@@ -744,7 +653,7 @@ public class Surfaces{
         if(!ArtSwitch.on) return;
         GlossColors.load();
         Seq<Block> owners = new Seq<>();
-        IntSeq kinds = new IntSeq(), slots = new IntSeq(), which = new IntSeq();
+        IntSeq kinds = new IntSeq(), which = new IntSeq();
         Seq<UnitType> unitOwners = new Seq<>();
         IntSeq unitKinds = new IntSeq(), unitSlots = new IntSeq(), unitWhich = new IntSeq();
         for(UnitType type : Vars.content.units()){
@@ -761,28 +670,32 @@ public class Surfaces{
                 }
             }
         }
+        Seq<String> spriteNames = new Seq<>();
+        ObjectMap<Block, ObjectSet<String>> namesOf = new ObjectMap<>();
         for(Block block : Vars.content.blocks()){
-            String[] names = sprites(block);
-            Seq<DrawBlock> drawnParts = drawnParts(block);
-            if(drawnParts != null){
-                partsOf.put(block, drawnParts);
-                partNamesOf.put(block, names);
+            if(!block.hasBuilding()) continue;
+            ObjectSet<String> names;
+            try{
+                names = spritesOf(block);
+            }catch(Throwable t){
+                Log.err("[mshaders] the sprites of " + block.name + " could not be looked through", t);
+                continue;
             }
-            for(int kind = 0; kind < 2; kind++){
-                for(int slot = 0; slot < names.length; slot++){
-                    // (an empty slot: a layer that block does not have - a unit factory has no input arrow)
-                    if(names[slot] == null) continue;
-                    Fi file = find(kind, names[slot]);
-                    // a conveyor picture without a frame number serves every frame of its shape
-                    if(file == null && block instanceof Conveyor) file = find(kind, block.name + "-" + slot / beltFrames);
+            namesOf.put(block, names);
+            for(String name : names){
+                for(int kind = 0; kind < 2; kind++){
+                    Fi file = find(kind, name);
+                    // numbered twice (a conveyor's shape and frame): a picture without the last number serves every frame
+                    String shape = unnumbered(name);
+                    if(file == null && shape != null) file = find(kind, shape);
                     if(file == null) continue;
                     // how glossy each pixel of that sprite is, if somebody has drawn that
-                    Fi glossFile = find(glossFolder, names[slot]);
-                    if(glossFile == null && block instanceof Conveyor) glossFile = find(glossFolder, block.name + "-" + slot / beltFrames);
+                    Fi glossFile = find(glossFolder, name);
+                    if(glossFile == null && shape != null) glossFile = find(glossFolder, shape);
                     owners.add(block);
                     kinds.add(kind);
-                    slots.add(slot);
-                    which.add(read(kind, file, glossFile, names[slot], block.name));
+                    spriteNames.add(name);
+                    which.add(read(kind, file, glossFile, name, block.name));
                 }
             }
         }
@@ -823,12 +736,10 @@ public class Surfaces{
             maps.get(i).dispose();
         }
         for(int i = 0; i < owners.size; i++){
-            Block block = owners.get(i);
-            TextureRegion[][] of = layers.get(block, () -> {
-                int n = sprites(block).length;
-                return new TextureRegion[][]{new TextureRegion[n], new TextureRegion[n]};
-            });
-            of[kinds.get(i)][slots.get(i)] = regions[which.get(i)];
+            ObjectMap<String, TextureRegion[]> of = layers.get(owners.get(i), ObjectMap::new);
+            TextureRegion[] pair = of.get(spriteNames.get(i));
+            if(pair == null) of.put(spriteNames.get(i), pair = new TextureRegion[2]);
+            pair[kinds.get(i)] = regions[which.get(i)];
         }
         for(int i = 0; i < unitOwners.size; i++){
             UnitType type = unitOwners.get(i);
@@ -857,20 +768,37 @@ public class Surfaces{
         }
         maps.clear();
         known.clear();
-        // conveyors: a frame without a picture borrows the nearest frame of the same shape that has one
-        for(ObjectMap.Entry<Block, TextureRegion[][]> e : layers){
-            if(!(e.key instanceof Conveyor)) continue;
-            for(TextureRegion[] of : e.value){
-                for(int shape = 0; shape < beltShapes; shape++){
-                    TextureRegion[] own = new TextureRegion[beltFrames];
-                    System.arraycopy(of, shape * beltFrames, own, 0, beltFrames);
-                    for(int frame = 0; frame < beltFrames; frame++){
-                        for(int away = 1; away < beltFrames && of[shape * beltFrames + frame] == null; away++){
-                            TextureRegion near = own[(frame + away) % beltFrames];
-                            if(near == null) near = own[(frame - away + beltFrames) % beltFrames];
-                            of[shape * beltFrames + frame] = near;
+        // a frame without a picture (numbered twice: a conveyor's shape and frame) borrows the nearest frame of the same
+        // shape that has one, so the shading does not blink while the belt runs
+        for(ObjectMap.Entry<Block, ObjectMap<String, TextureRegion[]>> e : layers){
+            ObjectSet<String> held = namesOf.get(e.key);
+            if(held == null) continue;
+            // (as a list: arc's sets cannot be gone through twice at once)
+            Seq<String> names = held.toSeq();
+            for(int n = 0; n < names.size; n++){
+                String name = names.get(n);
+                String shape = unnumbered(name);
+                if(shape == null) continue;
+                int frame = Integer.parseInt(name.substring(shape.length() + 1));
+                TextureRegion[] own = e.value.get(name);
+                for(int kind = 0; kind < 2; kind++){
+                    if(own != null && own[kind] != null) continue;
+                    TextureRegion near = null;
+                    int best = Integer.MAX_VALUE;
+                    for(int j = 0; j < names.size; j++){
+                        String other = names.get(j);
+                        TextureRegion[] theirs = e.value.get(other);
+                        if(theirs == null || theirs[kind] == null || other.equals(name) || !shape.equals(unnumbered(other))) continue;
+                        int away = Math.abs(Integer.parseInt(other.substring(shape.length() + 1)) - frame) * 2;
+                        if(Integer.parseInt(other.substring(shape.length() + 1)) < frame) away++;
+                        if(away < best){
+                            best = away;
+                            near = theirs[kind];
                         }
                     }
+                    if(near == null) continue;
+                    if(own == null) e.value.put(name, own = new TextureRegion[2]);
+                    own[kind] = near;
                 }
             }
         }
@@ -1380,7 +1308,7 @@ public class Surfaces{
         if(layers.isEmpty() || Vars.world == null) return 0;
         applyFilter();
         carrying.clear();
-        heads.clear();
+        recycle(headShots);
         first = Core.settings.getBool(ShaderMod.normalsHeight, true) ? byHeight : byNormal;
         float hw = Core.camera.width / 2f, hh = Core.camera.height / 2f;
         // a building is found on its own tile, which for a large block lies near its middle: look a few tiles beyond the view
@@ -1394,16 +1322,15 @@ public class Surfaces{
             for(int y = y0; y <= y1; y++){
                 Tile tile = Vars.world.tile(x, y);
                 Building build = tile == null ? null : tile.build;
-                if(build == null || build.tile != tile) continue;
-                TextureRegion[][] of = layers.get(build.block);
-                if(of == null) continue;
+                if(build == null || build.tile != tile || !layers.containsKey(build.block)) continue;
                 // the same rule the game draws buildings by (BlockRenderer.drawBlocks): nothing that the fog of war hides
                 if(build.inFogTo(Vars.player.team()) && !build.wasVisible) continue;
-                collecting = true;
-                if(draw(build, of)) drawn++;
-                collecting = false;
+                if(capture(build, true)) drawn++;
+                if(build instanceof Conveyor.ConveyorBuild belt && belt.len > 0) carrying.add(belt);
             }
         }
+        lay(shots);
+        recycle(shots);
         Draw.color();
         return drawn;
     }
@@ -1411,108 +1338,112 @@ public class Surfaces{
     /** The kind of map that wins where a sprite has both (the "prefer height maps" setting). */
     private int first;
 
-    private TextureRegion pick(TextureRegion[][] of, int slot){
-        TextureRegion map = of[first][slot];
-        return map != null ? map : of[1 - first][slot];
+    /**
+     * Has the game draw that building once more, as BlockRenderer does (what it laid into its cache of still buildings,
+     * then what it draws every frame), with the brush that catches its sprites (Catcher) in its hand. What it lays down
+     * on the turret layer goes to headShots if heads is true, the rest to shots.
+     * @return true if any of its sprites has a map
+     */
+    private boolean capture(Building build, boolean heads){
+        Block block = build.block;
+        ObjectMap<String, TextureRegion[]> of = layers.get(block);
+        if(of == null || broken.contains(block)) return false;
+        int had = shots.size + headShots.size;
+        Batch outer = Core.batch;
+        float delta = Time.delta, sclX = Draw.xscl, sclY = Draw.yscl;
+        boolean muted = LightTap.muted;
+        catching = of;
+        catchHeads = heads;
+        // test profile only: what each kind of block lays down, once ("*" = has a map), to the log
+        if(Core.settings.getBool("mshaders-test-surflog", false) && told.add(block)) telling = new StringBuilder();
+        shine = Gloss.of(block);
+        Core.batch = catcher;
+        // drawn a second time, nothing may move on (a water extractor turns its rotator in its draw()), and no light is
+        // given twice
+        Time.delta = 0f;
+        LightTap.muted = true;
+        try{
+            Draw.reset();
+            if(block.drawCached){
+                // (the cache of still buildings lies under all the game draws every frame)
+                Draw.z(Layer.blockUnder - 0.5f);
+                build.drawCached();
+                Draw.reset();
+                Draw.scl(1f, 1f);
+            }
+            if(block.drawDynamic){
+                Draw.z(Layer.block);
+                block.drawBase(build.tile);
+            }
+        }catch(Throwable t){
+            broken.add(block);
+            Log.err("[mshaders] " + block.name + " could not be drawn a second time for its normal maps; it is left out", t);
+        }finally{
+            if(telling != null){
+                Log.info("[mshaders] caught from @ (maps: @):@", block.name, of.keys().toSeq().toString(","), telling);
+                telling = null;
+            }
+            Draw.reset();
+            Draw.blend();
+            Draw.shader();
+            Core.batch = outer;
+            Draw.xscl = sclX;
+            Draw.yscl = sclY;
+            Time.delta = delta;
+            LightTap.muted = muted;
+            catching = null;
+        }
+        return shots.size + headShots.size > had;
     }
 
-    /** One building's layers, placed and turned the way the game draws its sprites. */
-    private boolean draw(Building build, TextureRegion[][] of){
-        Block block = build.block;
-        shine = Gloss.of(block);
-        if(build instanceof Conveyor.ConveyorBuild belt){
-            // Conveyor.ConveyorBuild.draw(): which of the four frames of the animation shows right now ...
-            Conveyor conveyor = (Conveyor)block;
-            int frame = belt.enabled && belt.clogHeat <= 0.5f && !Vars.state.rules.editor ?
-                (int)((Time.time * conveyor.speed * 8f * belt.timeScale() * belt.efficiency) % beltFrames) : 0;
-            if(belt.blendbits < 0 || belt.blendbits >= beltShapes || frame < 0 || frame >= beltFrames) return false;
-            TextureRegion map = pick(of, belt.blendbits * beltFrames + frame);
-            if(map == null) return false;   // no picture for the shape this conveyor has
-            // ... drawn one tile large, mirrored where the game mirrors it (a bend to the other side, a join from the other side)
-            layer(map, build.x, build.y, belt.blendsclx < 0, belt.blendscly < 0, build.rotation * 90f);
-            if(belt.len > 0) carrying.add(belt);
-            return true;
+    /** A sprite the game has just laid down (Catcher): if it has a map, noted to be laid down in its place. */
+    private void caught(TextureRegion region, float x, float y, float originX, float originY, float width, float height, float rotation,
+                        float z, float colour, Blending blend){
+        if(catching == null || !(region instanceof TextureAtlas.AtlasRegion named) || named.name == null) return;
+        if(telling != null) telling.append(' ').append(named.name).append(catching.containsKey(named.name) ? "*" : "").append('@').append(Strings.autoFixed(z, 2))
+            .append(blend != null && blend != Blending.normal ? "+blend" : "").append((Float.floatToRawIntBits(colour) >>> 24 & 0xff) < 128 ? "+faint" : "");
+        TextureRegion[] pair = catching.get(named.name);
+        if(pair == null) return;
+        // laid on as light (glow, heat: another blending) or see-through (a shadow, the fading second copy of a spinning
+        // sprite): not the surface
+        if(blend != null && blend != Blending.normal) return;
+        if((Float.floatToRawIntBits(colour) >>> 24 & 0xff) < 128) return;
+        TextureRegion map = pair[first] != null ? pair[first] : pair[1 - first];
+        if(map == null) return;
+        // the buildings' picture is laid on just below the turret layer (Scene: shapePass), the heads' just above it
+        Seq<Shot> into = z < Layer.turret - 1f ? shots : catchHeads && z <= Layer.turret + headPassOffset ? headShots : null;
+        if(into == null) return;
+        Shot shot = spare.isEmpty() ? new Shot() : spare.pop();
+        shot.map = map;
+        shot.x = x;
+        shot.y = y;
+        shot.originX = originX;
+        shot.originY = originY;
+        shot.width = width;
+        shot.height = height;
+        shot.degrees = rotation;
+        shot.z = z;
+        shot.shine = shine;
+        into.add(shot);
+    }
+
+    /** The maps of those sprites, in the order of their layers as the game sorts them, each where its sprite was. */
+    private void lay(Seq<Shot> list){
+        list.sort(shotsByLayer);
+        for(int i = 0; i < list.size; i++){
+            Shot s = list.get(i);
+            // The angle rides along as a colour: red = cosine, green = sine (0..1); blue says which way the sprite is
+            // mirrored (0, 1/4 = left-right, 1/2 = up-down, 3/4 = both); alpha = how glossy the block is. Read back in
+            // mshaders-normals.frag.
+            Draw.color(Mathf.cosDeg(s.degrees) * 0.5f + 0.5f, Mathf.sinDeg(s.degrees) * 0.5f + 0.5f, (s.width < 0f ? 0.25f : 0f) + (s.height < 0f ? 0.5f : 0f), s.shine);
+            Draw.rect(s.map, s.x + s.width / 2f, s.y + s.height / 2f, s.width, s.height, s.originX, s.originY, s.degrees);
         }
-        if(build instanceof mindustry.world.blocks.liquid.Conduit.ConduitBuild pipe){
-            // Conduit.ConduitBuild.draw(): Draw.scl(xscl, yscl), then the top of its shape turned by rotation * 90
-            if(pipe.blendbits < 0 || pipe.blendbits >= conduitShapes) return false;
-            TextureRegion map = pick(of, pipe.blendbits);
-            if(map == null) return false;   // no picture for the shape this conduit has
-            layer(map, build.x, build.y, pipe.xscl < 0, pipe.yscl < 0, build.rotation * 90f);
-            return true;
-        }
-        if(headed(block)){
-            // the base sits still
-            layer(pick(of, base), build.x, build.y, false, false, 0f);
-            if(hasHead(of)){
-                if(lateHead(block)){
-                    // the head comes later (drawHeads)
-                    if(collecting) heads.add(build);
-                }else if(headOf(build)){
-                    layer(pick(of, head), headX, headY, false, false, headDegrees);
-                }
-            }
-            return true;
-        }
-        if(build instanceof Thruster.ThrusterBuild){
-            // Thruster.ThrusterBuild.drawCached(): the body sits still, the top turns with the building
-            layer(pick(of, base), build.x, build.y, false, false, 0f);
-            layer(pick(of, lid), build.x, build.y, false, false, build.rotdeg());
-            return true;
-        }
-        // a crafter, generator or separator whose drawer lays sprites of its own over the base: each where and as turned as
-        // DrawRegion.draw puts it - spinning by totalProgress() * rotateSpeed, from its own rotation, with the building
-        // if buildingRotate; a spinSprite only within a quarter turn (Drawf.spinSprite: the second copy it fades in is
-        // the same sprite a quarter turn back)
-        Seq<DrawBlock> parts = partsOf.get(block);
-        if(parts != null){
-            String[] names = partNamesOf.get(block);
-            boolean based = false;
-            for(DrawBlock part : parts){
-                if(part instanceof DrawDefault){
-                    if(!based) layer(pick(of, base), build.x, build.y, false, false, build.drawrot());
-                    based = true;
-                }else if(part instanceof DrawRegion r && r.region instanceof TextureAtlas.AtlasRegion named){
-                    if(!based){
-                        // no DrawDefault: the game draws no base sprite of the block's own name; nothing to put under the parts
-                        based = true;
-                    }
-                    int slot = names == null ? -1 : indexOf(names, named.name);
-                    if(slot < 1 || slot >= of[byNormal].length) continue;
-                    float degrees = build.totalProgress() * r.rotateSpeed + r.rotation + (r.buildingRotate ? build.rotdeg() : 0f);
-                    if(r.spinSprite) degrees = Mathf.mod(degrees, 90f);
-                    layer(pick(of, slot), build.x + r.x, build.y + r.y, false, false, degrees);
-                }
-            }
-            return true;
-        }
-        // which of its sprites the game draws right now: a door's open one while it stands open (Door.DoorBuild.draw,
-        // AutoDoor.AutoDoorBuild.draw), else the one picked by the place of the building (Building.draw)
-        int slot = base;
-        if(build instanceof Door.DoorBuild door) slot = door.open ? ajar : base;
-        else if(build instanceof AutoDoor.AutoDoorBuild door) slot = door.open ? ajar : base;
-        else if(block.variants > 0 && block.variantRegions != null) slot = Mathf.randomSeed(build.tile.pos(), 0, Math.max(0, block.variantRegions.length - 1));
-        if(slot >= of[byNormal].length) slot = base;
-        // the base: turned with the building only for blocks whose sprite the game turns
-        layer(pick(of, slot), build.x, build.y, false, false, block.rotate && block.rotateDraw ? build.rotdeg() : 0f);
-        // the frame of a unit factory or reconstructor, over its floor (and over the unit being made, which the game
-        // draws between the two), not turned
-        if(block instanceof mindustry.world.blocks.units.UnitFactory || block instanceof mindustry.world.blocks.units.Reconstructor){
-            // UnitFactory/Reconstructor.draw(): the floor, the arrows turned with the building, (the unit being made,)
-            // the frame on top
-            if(of[byNormal].length > 3){
-                layer(pick(of, 1), build.x, build.y, false, false, build.rotdeg());
-                layer(pick(of, 2), build.x, build.y, false, false, build.rotdeg());
-                layer(pick(of, 3), build.x, build.y, false, false, 0f);
-            }
-            return true;
-        }
-        if(build instanceof Drill.DrillBuild drill){
-            // Drill.DrillBuild.draw(): the rotator spins by timeDrilled * rotateSpeed, the top sits still
-            layer(pick(of, rotator), build.x, build.y, false, false, drill.timeDrilled * ((Drill)block).rotateSpeed);
-            layer(pick(of, top), build.x, build.y, false, false, 0f);
-        }
-        return true;
+    }
+
+    private void recycle(Seq<Shot> list){
+        for(int i = 0; i < list.size; i++) list.get(i).map = null;
+        spare.addAll(list);
+        list.clear();
     }
 
     /**
@@ -1563,114 +1494,31 @@ public class Surfaces{
 
     /** Draws the maps of those buildings again - the ones that have any - now on top of the items, as the game draws them. */
     public void redrawOver(){
-        for(Building build : over){
-            TextureRegion[][] of = layers.get(build.block);
-            if(of != null) draw(build, of);
-        }
+        for(Building build : over) capture(build, false);
+        lay(shots);
+        recycle(shots);
         over.clear();
         Draw.color();
     }
 
-    /** How many heads the buildings drawn by {@link #draw} in this frame have. */
+    /** How many sprites with a map the buildings drawn by {@link #draw} in this frame laid down on the turret layer. */
     public int headCount(){
-        return heads.size;
+        return headShots.size;
     }
 
     /**
-     * The heads of the mass drivers and turrets drawn by {@link #draw} in this frame, each where the game draws it
-     * (headOf): turned to where it aims and pushed back by its recoil right after a shot. The list is kept, so this
-     * can be called more than once a frame.
-     * @return how many heads were drawn
+     * The maps of what the buildings drawn by {@link #draw} in this frame laid down on the turret layer - the heads of
+     * turrets and mass drivers and their parts, each where the game drew it. The list is kept, so this can be called
+     * more than once a frame.
+     * @return how many sprites were drawn
      */
     public int drawHeads(){
-        for(Building build : heads){
-            TextureRegion[][] of = layers.get(build.block);
-            if(of == null || !headOf(build)) continue;
-            shine = Gloss.of(build.block);
-            // a turret put together from parts: those the game draws under its body first, then the body, then the rest
-            boolean parts = build instanceof Turret.TurretBuild && of[byNormal].length > head + 1;
-            if(parts) drawParts((Turret.TurretBuild)build, of, true);
-            layer(pick(of, head), headX, headY, false, false, headDegrees);
-            if(parts) drawParts((Turret.TurretBuild)build, of, false);
-        }
+        lay(headShots);
         Draw.color();
-        return heads.size;
+        return headShots.size;
     }
 
-    /** Is there a picture for the head of that block, or for one of the parts its head is put together from? */
-    private static boolean hasHead(TextureRegion[][] of){
-        for(TextureRegion[] kind : of){
-            for(int slot = head; slot < kind.length; slot++) if(kind[slot] != null) return true;
-        }
-        return false;
-    }
-
-    /**
-     * The moving parts of a turret (DrawTurret.draw): the ones drawn under its body (below = true) or the ones drawn over
-     * it. Each part works out where it is from what the turret is doing - how far its last shot has pushed it back, and
-     * so on - exactly as the game does when it draws the part.
-     */
-    private void drawParts(Turret.TurretBuild turret, TextureRegion[][] of, boolean below){
-        DrawTurret drawer = (DrawTurret)((Turret)turret.block).drawer;
-        if(drawer.parts.size == 0) return;
-        float progress = turret.progress();
-        DrawPart.PartParams params = partLevels[0].set(turret.warmup(), 1f - progress, 1f - progress, turret.heat, turret.curRecoil, turret.charge,
-            turret.x + turret.recoilOffset.x, turret.y + turret.recoilOffset.y, turret.rotation);
-        for(DrawPart drawn : drawer.parts){
-            if(!(drawn instanceof RegionPart part)) continue;
-            // the layer the game draws the part on (RegionPart.draw)
-            float z = (part.layer > 0 ? part.layer : drawer.turretLayer) - (part.under ? 0.0001f : 0f) + part.layerOffset;
-            if(z > Layer.turret + headPassOffset || (z < drawer.turretLayer) != below) continue;
-            params.setRecoil(part.recoilIndex >= 0 && turret.curRecoils != null && part.recoilIndex < turret.curRecoils.length ? turret.curRecoils[part.recoilIndex] : turret.curRecoil);
-            drawPart(part, params, of, 1);
-        }
-    }
-
-    /** RegionPart.draw(), with the picture of the part in place of its sprite; then the parts within it. */
-    private void drawPart(RegionPart part, DrawPart.PartParams params, TextureRegion[][] of, int depth){
-        float prog = part.progress.getClamp(params, part.clampProgress), grow = part.growProgress.getClamp(params, part.clampProgress);
-        float mx = part.moveX * prog, my = part.moveY * prog, mr = part.moveRot * prog + part.rotation, gx = part.growX * grow, gy = part.growY * grow;
-        for(DrawPart.PartMove move : part.moves){
-            float p = move.progress.getClamp(params, part.clampProgress);
-            mx += move.x * p;
-            my += move.y * p;
-            mr += move.rot * p;
-            gx += move.gx * p;
-            gy += move.gy * p;
-        }
-        int sides = part.mirror && params.sideOverride == -1 ? 2 : 1;
-        float sclX = part.xScl + gx, sclY = part.yScl + gy;
-        for(int s = 0; s < sides; s++){
-            int i = params.sideOverride == -1 ? s : params.sideOverride;
-            TextureRegion region = part.drawRegion && part.regions.length > 0 ? part.regions[Math.min(i, part.regions.length - 1)] : null;
-            int slot = region == null ? -1 : partSlots.get(region, -1);
-            TextureRegion map = slot < 0 || slot >= of[byNormal].length ? null : pick(of, slot);
-            if(map == null) continue;
-            // the other side of a mirrored pair is the same sprite flipped left to right
-            float sign = (i == 0 ? 1 : -1) * params.sideMultiplier, flipped = sclX * sign;
-            Tmp.v1.set((part.x + mx) * sign, part.y + my).rotateRadExact((params.rotation - 90f) * Mathf.degRad);
-            if(part.originX != 0f || part.originY != 0f){
-                Tmp.v1.sub(Tmp.v2.set(-part.originX * flipped, -part.originY * sclY).rotate(params.rotation - 90f).add(part.originX * flipped, part.originY * sclY));
-            }
-            layer(map, params.x + Tmp.v1.x, params.y + Tmp.v1.y, flipped, sclY, part.originX * flipped, part.originY * sclY, mr * sign + params.rotation - 90f);
-        }
-        if(part.children.size == 0 || depth >= partLevels.length) return;
-        for(int s = 0; s < sides; s++){
-            int i = params.sideOverride == -1 ? s : params.sideOverride;
-            float sign = (i == 1 ? -1 : 1) * params.sideMultiplier;
-            Tmp.v1.set((part.x + mx) * sign, part.y + my).rotateRadExact((params.rotation - 90f) * Mathf.degRad);
-            DrawPart.PartParams inner = partLevels[depth].set(params.warmup, params.reload, params.smoothReload, params.heat, params.recoil, params.charge,
-                params.x + Tmp.v1.x, params.y + Tmp.v1.y, mr * sign + params.rotation);
-            inner.sideMultiplier = params.sideMultiplier;
-            inner.life = params.life;
-            inner.sideOverride = i;
-            for(DrawPart child : part.children){
-                if(child instanceof RegionPart region) drawPart(region, inner, of, depth + 1);
-            }
-        }
-    }
-
-    /** A picture drawn stretched (a negative stretch mirrors it) and turned about a point other than its middle, as RegionPart.rect does with the sprite. */
+    /** A picture drawn stretched (a negative stretch mirrors it) and turned about a point other than its middle (a mech's legs). */
     private void layer(TextureRegion map, float x, float y, float sclX, float sclY, float originX, float originY, float degrees){
         if(map == null) return;
         Draw.color(Mathf.cosDeg(degrees) * 0.5f + 0.5f, Mathf.sinDeg(degrees) * 0.5f + 0.5f, (sclX < 0f ? 0.25f : 0f) + (sclY < 0f ? 0.5f : 0f), shine);
