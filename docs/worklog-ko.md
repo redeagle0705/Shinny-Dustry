@@ -2060,3 +2060,8 @@ powershell -ExecutionPolicy Bypass -File tools\run-test.ps1 -Mods mshaders
 - 고침: mshaders-normals.frag가 광택만은 그 점이 놓인 한 픽셀의 가운데에서 읽는다(u_texel = 그림 한 픽셀, Surfaces.texelX/Y, Scene의 normalShader.apply). 방향은 그대로 섞어 읽어 매끈함 유지.
 - 확인: 같은 장면에서 경계 픽셀 765827 -> a87e39 (금속 끈 값 a67d38과 같음). 회귀: 같은 실행에서 시험용 키 mshaders-test-gloss-blend=true(옛 방식)/false 로 기본 블록 장면 비교, 티타늄 벽/구리 벽/제련소/토륨 벽 모두 옛-새 차이가 옛-옛 잡음(반짝임 움직임)보다 작음.
 - 사진: screenshots\turbine\fix-zoom.png (왼쪽 전, 오른쪽 후).
+## 구름: 200%에서 밤 마그마가 반전돼 보이던 것 (2026-11-30)
+- 제작자: 구름 보일 만큼 줌아웃하면 밤에 마그마 바닥 색이 반전돼 보인다. 구름 진하기 200%.
+- 원인(코드로 확인): mshaders-post.frag의 구름은 color = mix(color, cloud, t), t = 구름 농도 * u_cloud * (0.45 + 0.2 * 덮개). u_cloud는 진하기 설정을 곱해 200%면 2까지, 비/눈/모래폭풍으로 덮개가 오르면 t가 1.3까지 -> mix가 구름을 지나쳐 cloud*1.3 - 바닥*0.3: 밝게 빛나는 바닥일수록 반대색/더 어둡게 뒤집힌다. 구름 그림자 곱(1 - shade*0.2*u_cloud)도 혹시 몰라 0 아래로 안 가게 막음.
+- 고침: t를 0.95까지로 제한.
+- 한계: 시험 맵에서 그 초록 반전 모습 자체는 재현 못 함(날씨 없을 땐 t 최대 1.04, 날씨를 켜도 시험 맵에선 안 보였고, 맵 조명 규칙(dark=true)은 시험 맵이 통째로 까매져 못 봄). 제작자 게임에서 확인 필요.

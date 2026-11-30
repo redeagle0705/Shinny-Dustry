@@ -787,7 +787,7 @@ void main(){    vec2 uv = v_texCoords;
         vec2 cp = world + u_cloudShift;
         float lo = 0.60 - u_cloudCover * 0.32, hi = lo + 0.28;
         float shade = smoothstep(lo, hi, cloudDensity(cp + u_sunDir * 110.0));
-        color *= 1.0 - shade * 0.20 * u_cloud * u_day;
+        color *= max(1.0 - shade * 0.20 * u_cloud * u_day, 0.0);
         float d = cloudDensity(cp);
         float a = smoothstep(lo, hi, d);
         if(a > 0.001){
@@ -797,7 +797,10 @@ void main(){    vec2 uv = v_texCoords;
             vec3 night = mix(vec3(0.10, 0.12, 0.18), vec3(0.22, 0.26, 0.36), lit);
             // heavier with rain: greyer and thicker
             vec3 cloud = mix(night, day, u_day) * (1.0 - 0.25 * u_cloudCover * (1.0 - lit));
-            color = mix(color, cloud, a * u_cloud * (0.45 + 0.2 * u_cloudCover));
+            // (at most nearly opaque: with the strength above 100% the share went past 1, and mix() then ran on past the
+            // cloud - cloud * 1.3 - ground * 0.3 - so whatever glowed under it came out in its opposite colour: "at night,
+            // zoomed out, the magma floor looks inverted" with the clouds at 200%)
+            color = mix(color, cloud, min(a * u_cloud * (0.45 + 0.2 * u_cloudCover), 0.95));
         }
     }
     float gray = luma(color);
