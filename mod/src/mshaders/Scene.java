@@ -413,6 +413,8 @@ public class Scene{
                     set(this, "u_own", shapingUnits && !Core.settings.getBool(ShaderMod.normalsOwnLight, false) ? 1f : 0f);
                     // ... and neither is a core by the light in its middle (the same setting)
                     set(this, "u_coreOwn", !shapingUnits && !Core.settings.getBool(ShaderMod.normalsOwnLight, false) ? 1f : 0f);
+                    // ... and, by a setting of its own, no other building by a light inside it
+                    set(this, "u_blockOwn", !shapingUnits && !Core.settings.getBool(ShaderMod.normalsOwnBlock, false) ? 1f : 0f);
                     set(this, "u_glint", wantGlint ? ShaderMod.percent(ShaderMod.glintStrength, 100) * Skies.sunThrough() : 0f);
                     set(this, "u_band", ShaderMod.percent(ShaderMod.glintBand, 100));
                     set(this, "u_bandWave", (float)Core.settings.getInt("mshaders-band-style", 2));
@@ -1590,6 +1592,38 @@ public class Scene{
     }
 
     /**
+     * Dark maps: the glow of the ground counts as light for the deepening of the dark too. "How near a light is" (near,
+     * the light shader's mode 3) is worked out from the lights with a place only, so a field of slag or a pipe of it far
+     * from every lamp was taken as far from light and darkened by half again. Painted in as wide as that pass reaches
+     * (2.8 times a light's radius), the strongest counting.
+     */
+    private void groundIntoNear(){
+        if(tap == null || groundRegion == null) return;
+        int n = tap.ground.size / LightTap.groundStride;
+        float level = groundLevel();
+        if(n == 0 || level <= 0f) return;
+        float wide = Math.min((float)Math.sqrt(level), 2f) * 2f * 2.8f;
+        float[] g = tap.ground.items;
+        Draw.flush();
+        Draw.sort(false);
+        Draw.color();
+        near.begin();
+        Gl.blendEquationSeparate(Gl.max, Gl.max);
+        for(int i = 0; i < n; i++){
+            int o = i * LightTap.groundStride;
+            float v = Math.min(g[o + 6] * level * 2.5f, 1f);
+            Draw.color(v, v, v, v);
+            Draw.rect(groundRegion, g[o], g[o + 1], g[o + 2] * wide, g[o + 2] * wide);
+        }
+        Draw.flush();
+        Draw.color();
+        near.end();
+        Gl.blendEquationSeparate(Gl.funcAdd, Gl.funcAdd);
+        Draw.sort(true);
+        Blending.disabled.apply();
+    }
+
+    /**
      * Dark maps: stands in for LightRenderer.draw() (graphics/LightRenderer.java:190-223) and makes the same kind of
      * picture - rgb = light colour, alpha = amount of light - which Shaders.light then lays over the world with the map's
      * ambient darkness. The difference: the round lights go through mshaders-light.frag, where blocks stop them.
@@ -1608,7 +1642,10 @@ public class Scene{
         Blending.disabled.apply();
         // deepening the dark: how near the lights are, with a much wider reach than the light itself
         boolean deepen = Core.settings.getInt(ShaderMod.darkDepth, 50) > 0;
-        if(deepen) lightPass(near, w, h, 3);
+        if(deepen){
+            lightPass(near, w, h, 3);
+            groundIntoNear();
+        }
         rawLight(w, h, 2);
         gameLight.resize(w, h);
         Draw.color();
@@ -1630,8 +1667,10 @@ public class Scene{
         int grounds = level > 0f ? tap.ground.size / LightTap.groundStride : 0;
         for(int i = 0; i < grounds; i++){
             int o = i * LightTap.groundStride;
-            float top = Math.max(g[o + 3], Math.max(g[o + 4], g[o + 5]));
-            Draw.color(Color.toFloatBits(deep(g[o + 3], top), deep(g[o + 4], top), deep(g[o + 5], top), Math.min(g[o + 6] * level, 1f)));
+            // the colour as the game reports it: not made deeper here (deep) - on a dark map the colour of the light is
+            // laid on what it lights by mshaders-tint.frag, which since it reads the ground's glow right gives it its full
+            // hue; deepened as well, slag's glow came out red instead of orange ("isn't it far too red?")
+            Draw.color(Color.toFloatBits(g[o + 3], g[o + 4], g[o + 5], Math.min(g[o + 6] * level, 1f)));
             Draw.rect(circleRegion, g[o], g[o + 1], g[o + 2] * wide, g[o + 2] * wide);
         }
         Draw.color();

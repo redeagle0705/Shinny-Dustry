@@ -37,6 +37,7 @@ public class ShaderMod extends Mod{
     normalsOn = "mshaders-normals", normalsStrength = "mshaders-normals-strength", normalsMetal = "mshaders-normals-metal", normalsHeight = "mshaders-normals-height", normalsOwnLight = "mshaders-normals-own-light", boostersOn = "mshaders-boosters", boostersTint = "mshaders-boosters-tint", boostersBreath = "mshaders-boosters-breath", boostersFlicker = "mshaders-boosters-flicker", devWatch = "mshaders-dev-watch", devButton = "mshaders-dev-button", devGlossTable = "mshaders-dev-gloss-table", devClock = "mshaders-dev-clock", devSquares = "mshaders-light-squares",
     motionOn = "mshaders-motion", motionFast = "mshaders-motion-fast", motionStrength = "mshaders-motion-strength",
     glassOn = "mshaders-glass", glassStrength = "mshaders-glass-strength",
+    normalsOwnBlock = "mshaders-normals-own-block", lightFromUnits = "mshaders-light-from-units", lightFromCores = "mshaders-light-from-cores",
     postOn = "mshaders-post", vignette = "mshaders-vignette", saturation = "mshaders-saturation", contrast = "mshaders-contrast", warmth = "mshaders-warmth", spare = "mshaders-spare";
 
     /**
@@ -87,7 +88,7 @@ public class ShaderMod extends Mod{
             shadowOn, true, shadowLength, 15, shadowStrength, 70, shadowCycle, 4, shadowQuality, 80, shadowAo, 100, sunAngle, 45,
             lightsOn, true, lightsStrength, 100, darkDepth, 50, lightsColor, 100, lightsMoving, 100, lightsMax, 64, lightsDetail, 100, lightsAir, 100, lightsShots, 100, shotShadows, true, lightsGround, 100, lightsUnits, true, lightsUnitsDepth, 65,
             glintOn, true, glintStrength, 100, glintBand, 100,
-            normalsOn, true, normalsStrength, 100, normalsMetal, 100, normalsHeight, true, normalsOwnLight, false, boostersOn, true, boostersTint, true, boostersBreath, 100, boostersFlicker, 100, devWatch, false, devButton, false, devGlossTable, false, devClock, false, devSquares, true,
+            normalsOn, true, normalsStrength, 100, normalsMetal, 100, normalsHeight, true, normalsOwnLight, false, normalsOwnBlock, false, lightFromUnits, true, lightFromCores, true, boostersOn, true, boostersTint, true, boostersBreath, 100, boostersFlicker, 100, devWatch, false, devButton, false, devGlossTable, false, devClock, false, devSquares, true,
             shieldsOn, true, shieldsBubble, 100, shieldsRipple, 100, shieldsLight, 100, shieldsHex, 100, shieldsRefract, 100, shieldsTurns, true, shieldsSheen, 100, shieldsCrack, 100,
             pulsesOn, true, pulsesWave, 100, pulsesHaze, 100,
             statusesOn, true, statusesStrength, 100,
@@ -209,6 +210,8 @@ public class ShaderMod extends Mod{
             f.section("lights");
             f.check(lightsOn, true);
             f.check(lightsUnits, true);
+            f.check(lightFromUnits, true);
+            f.check(lightFromCores, true);
             f.slider(lightsUnitsDepth, 65, 10, 100, 5, i -> i + "%");
             f.slider(lightsStrength, 100, 0, 200, 5, i -> i + "%");
             f.slider(darkDepth, 50, 0, 100, 5, i -> i == 0 ? off : i + "%");
@@ -249,6 +252,7 @@ public class ShaderMod extends Mod{
                 engineDialog.show();
             });
             f.check(normalsOwnLight, false);
+            f.check(normalsOwnBlock, false);
             f.slider(cutawayStyle, 1, 0, 3, 1, i -> i == 0 ? off : Core.bundle.get(i == 1 ? "mshaders.cutaway.dither" : i == 2 ? "mshaders.cutaway.cut" : "mshaders.cutaway.fade"));
             f.slider(cutawaySize, 100, 50, 200, 10, i -> i + "%");
             f.check(statusesOn, true);
@@ -359,6 +363,7 @@ public class ShaderMod extends Mod{
         // the frame takes, in the middle of the screen, while the developer option is on (Clock.java).
         try{
             Events.run(mindustry.game.EventType.Trigger.preDraw, Clock::frame);
+            Events.run(mindustry.game.EventType.Trigger.update, OwnLights::apply);
             Vars.ui.hudGroup.fill(t -> {
                 t.touchable = arc.scene.event.Touchable.disabled;
                 t.table(mindustry.ui.Styles.black6, box -> box.label(() -> Clock.text).style(mindustry.ui.Styles.outlineLabel).fontScale(0.8f).left()).margin(8f);

@@ -65,7 +65,8 @@ public class Glass{
     private static Shader shader;
     private static final Blending over = new Blending(Gl.one, Gl.oneMinusSrcAlpha, Gl.one, Gl.oneMinusSrcAlpha);
     private static final Seq<Building> heads = new Seq<>();
-    private static int drawnBlocks, drawnHeads, lastHeads;
+    /** Conduits drawn this frame whose end cap is to go over their liquid (drawBlocks). */
+    private static final Seq<Conduit.ConduitBuild> capped = new Seq<>();    private static int drawnBlocks, drawnHeads, lastHeads;
 
     // the turret being drawn (read by the shader's apply()): its middle, how far its liquid has slopped (world units), how hard it ripples
     private static float centerX, centerY, sloshX, sloshY, ripple;
@@ -155,6 +156,22 @@ public class Glass{
                 if(draw(build, of)) drawn++;
             }
         }
+        // The end caps of plated and reinforced conduits over the liquid: the game draws the cap first and the liquid
+        // over it, so the end of a pipe showed the liquid's colour where its cap should close it ("the cap seems to be
+        // drawn under the liquid") - the same without this mod. Drawn again here, as the game places them
+        // (ConduitBuild.draw: the cap turned with the building at the front, half round at the back).
+        if(capped.size > 0){
+            Draw.flush();
+            Draw.shader();
+            Draw.blend();
+            Draw.color();
+            for(Conduit.ConduitBuild p : capped){
+                TextureRegion cap = ((Conduit)p.block).capRegion;
+                if(p.capped) Draw.rect(cap, p.x, p.y, p.rotdeg());
+                if(p.backCapped) Draw.rect(cap, p.x, p.y, p.rotdeg() + 180f);
+            }
+            capped.clear();
+        }
         end();
         drawnBlocks = drawn;
         sweep();
@@ -173,6 +190,8 @@ public class Glass{
             if(slot >= of.length || of[slot] == null) slot = p.blendbits;
             if(of[slot] == null) return false;
             Shape s = of[slot];
+            Conduit block = (Conduit)p.block;
+            if((p.capped || p.backCapped) && block.capRegion != null && block.capRegion.found() && build.liquids.currentAmount() > 0.0001f) capped.add(p);
             // Conduit.ConduitBuild.draw: the liquid at smoothLiquid; the top turned by rotation * 90, mirrored by yscl
             boolean flowing = build.liquids.currentAmount() > 0.0001f && !p.capped;
             put(liquid, p.smoothLiquid, build.rotdeg(), pipe, p.yscl < 0, flowing);
@@ -831,33 +850,46 @@ public class Glass{
         // block with a bevelled edge instead of a pipe that curves round (the maker: "the turn looks a bit odd").
         rims = soften(rims, in, w, h, 4);
 
-        // which way the liquid runs: away from where it comes in (the open pixels on the back and side edges)
+        // which way the liquid runs: downhill towards where it goes out (the open pixels on the front edge, +x). (It was
+        // worked out as "away from where it comes in", from the back and both sides at once: in a junction those three
+        // fronts met in the middle, the way flipped from pixel to pixel there, and the running liquid came out as a
+        // checkerboard of noise - "pixels look like noise where the pipe is not straight". With one outlet every arm
+        // curves round into it smoothly.)
         float[] way = null;
         if(flows){
-            int[] steps = new int[n];
-            java.util.Arrays.fill(steps, -1);
-            IntQueue queue = new IntQueue();
-            for(int y = 0; y < h; y++){
-                for(int x = 0; x < w; x++){
-                    int i = y * w + x;
-                    if(in[i] && (x == 0 || y == 0 || y == h - 1)){
-                        steps[i] = 0;
-                        queue.addLast(i);
+            // the way along the channel to the outlet, straight steps 1 and diagonal ones 1.41, swept back and forth
+            // until it settles (round a corner it takes a few sweeps); straight steps alone left stair-step creases
+            // at the inner corners of a junction, and the noise stayed there
+            float[] steps = new float[n];
+            for(int i = 0; i < n; i++) steps[i] = in[i] && i % w == w - 1 ? 0f : -1f;
+            float far = 1e6f;
+            for(int i = 0; i < n; i++) if(in[i] && steps[i] < 0f) steps[i] = far;
+            for(int sweep = 0; sweep < 40; sweep++){
+                boolean changed = false;
+                for(int pass = 0; pass < 2; pass++){
+                    for(int k = 0; k < n; k++){
+                        int i = pass == 0 ? k : n - 1 - k, x = i % w, y = i / w;
+                        if(!in[i] || steps[i] == 0f) continue;
+                        float best = steps[i];
+                        for(int dy = -1; dy <= 1; dy++){
+                            for(int dx = -1; dx <= 1; dx++){
+                                if(dx == 0 && dy == 0) continue;
+                                int px = x + dx, py = y + dy;
+                                if(px < 0 || py < 0 || px >= w || py >= h) continue;
+                                int j = py * w + px;
+                                if(!in[j] || steps[j] >= far) continue;
+                                best = Math.min(best, steps[j] + (dx != 0 && dy != 0 ? 1.414f : 1f));
+                            }
+                        }
+                        if(best < steps[i] - 0.0001f){
+                            steps[i] = best;
+                            changed = true;
+                        }
                     }
                 }
+                if(!changed) break;
             }
-            while(queue.size > 0){
-                int i = queue.removeFirst(), x = i % w, y = i / w;
-                for(int k = 0; k < 4; k++){
-                    int px = x + (k == 0 ? 1 : k == 1 ? -1 : 0), py = y + (k == 2 ? 1 : k == 3 ? -1 : 0);
-                    if(px < 0 || py < 0 || px >= w || py >= h) continue;
-                    int j = py * w + px;
-                    if(!in[j] || steps[j] >= 0) continue;
-                    steps[j] = steps[i] + 1;
-                    queue.addLast(j);
-                }
-            }
-            way = new float[n * 2];
+            for(int i = 0; i < n; i++) if(!in[i] || steps[i] >= far) steps[i] = -1f;            way = new float[n * 2];
             for(int y = 0; y < h; y++){
                 for(int x = 0; x < w; x++){
                     int i = y * w + x;
@@ -867,7 +899,8 @@ public class Glass{
                     }
                     float l = x > 0 && steps[i - 1] >= 0 ? steps[i - 1] : steps[i], r = x < w - 1 && steps[i + 1] >= 0 ? steps[i + 1] : steps[i];
                     float b = y > 0 && steps[i - w] >= 0 ? steps[i - w] : steps[i], t = y < h - 1 && steps[i + w] >= 0 ? steps[i + w] : steps[i];
-                    float gx = r - l, gy = t - b, len = Mathf.len(gx, gy);
+                    // downhill: towards fewer steps to the outlet
+                    float gx = l - r, gy = b - t, len = Mathf.len(gx, gy);
                     if(len < 0.01f){
                         gx = 1f;
                         gy = 0f;

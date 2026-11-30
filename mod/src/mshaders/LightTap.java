@@ -355,6 +355,19 @@ public class LightTap extends LightRenderer{
         return glows(tile.floor(), radius) || glows(tile.overlay(), radius) || glows(tile.block(), radius);
     }
 
+    /**
+     * Is that light the glow of a glowing liquid in a pipe, router or tank (Building.drawLiquidLight: one light in the
+     * middle of every such block)? Those are counted like glowing ground - painted plain, any number, not stopped by
+     * blocks - instead of each pipe tile taking one of the few places of the lights walked past the blocks ("does
+     * every pipe make a light? then judge it like lava"). A factory that holds such a liquid keeps its light.
+     */
+    private static boolean ofLiquid(float x, float y){
+        Building build = Vars.world.buildWorld(x, y);
+        if(build == null || build.liquids == null || !(build.block instanceof mindustry.world.blocks.liquid.LiquidBlock)) return false;
+        if(Math.abs(build.x - x) > 0.01f || Math.abs(build.y - y) > 0.01f) return false;
+        return build.liquids.current().lightColor.a > 0.001f;
+    }
+
     private static boolean glows(Block block, float radius){
         return block != null && block.emitLight && block.lightRadius == radius;
     }
@@ -502,7 +515,7 @@ public class LightTap extends LightRenderer{
             color = reactorColor;
         }
         color = ownColor(color);
-        if(capture && ofGround(x, y, radius)){
+        if(capture && (ofGround(x, y, radius) || ofLiquid(x, y))){
             // kept apart from the light sources: a lake of slag is hundreds of these (see ground)
             if(radius > 0f && opacity > 0f){
                 ground.add(x, y, radius, color.r);

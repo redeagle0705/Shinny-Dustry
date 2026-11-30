@@ -43,6 +43,7 @@ uniform float u_standing;      // 1 for what stands still (not a turret head, wh
 
 uniform float u_own;           // 1 while units are shaded and a unit is not to be lit by the glow it carries itself
 uniform float u_coreOwn;       // 1 while buildings are shaded and a core is not to be lit by its own light
+uniform float u_blockOwn;      // 1 while buildings are shaded and no other building is to be lit by its own light either
 uniform int u_count;           // light sources of this frame
 uniform vec4 u_lights[MAX_LIGHTS];     // x, y, radius, opacity
 uniform vec4 u_colors[MAX_LIGHTS];     // their colours
@@ -363,6 +364,15 @@ void main(){    vec2 world = v_texCoords * u_resolution + u_campos;
         // stands on. Everything around the core it lights as before.
         if(u_coreOwn > 0.5 && u_colors[i].a >= 100.0 && u_colors[i].a < 1000.0){
             float reach = mod(u_colors[i].a, 100.0) * 8.0;   // half the side of the core, world units
+            vec2 away = abs(world - l.xy);
+            strength *= smoothstep(reach - 1.0, reach + 0.5, max(away.x, away.y));
+            if(strength <= 0.0) continue;
+        }
+        // ... and for any other building, when that is asked for ("other blocks should ignore their own light too,
+        // like cores and units"): a light inside a building (Scene.lampCode: above 0, below 100 = half its side in
+        // tiles) leaves out the square around it as large as that building
+        if(u_blockOwn > 0.5 && u_colors[i].a > 0.0 && u_colors[i].a < 100.0){
+            float reach = u_colors[i].a * 8.0;
             vec2 away = abs(world - l.xy);
             strength *= smoothstep(reach - 1.0, reach + 0.5, max(away.x, away.y));
             if(strength <= 0.0) continue;

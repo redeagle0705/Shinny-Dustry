@@ -20,7 +20,12 @@ varying vec2 v_texCoords;
 void main(){
     vec4 l = texture2D(u_texture, v_texCoords);
     float bright = dot(l.rgb, vec3(0.299, 0.587, 0.114));
-    vec3 hue = l.rgb / max(bright, 0.35);
+    // The floor under the brightness is taken against the colour's own strongest channel, not as a fixed 0.35: the glow
+    // of the ground goes into the light picture as its colour times its strength (drawn over an empty picture), and a
+    // faint orange read against a fixed floor came out as a dark hue - every glowing floor on a dark map was darkened
+    // instead of coloured (slag: 32 where the game shows 91). Now the hue is the same however strong the light is.
+    float top = max(l.r, max(l.g, l.b));
+    vec3 hue = l.rgb / max(max(bright, 0.35 * top), 0.0001);
     vec3 factor = clamp(1.0 + (hue - 1.0) * clamp(l.a, 0.0, 1.0) * u_color, 0.0, 2.0);
     if(u_spare > 0.5){
         vec3 added = texture2D(u_added, v_texCoords).rgb;
