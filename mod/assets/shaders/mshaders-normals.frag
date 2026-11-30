@@ -13,6 +13,7 @@
 // The texture holds colour times alpha and may be read between pixels (smooth edges on a turned sprite): dividing by
 // alpha gives back the values of the opaque pixels alone.
 uniform sampler2D u_texture;
+uniform vec2 u_texel;      // one pixel of u_texture (Surfaces.texelX/Y); 0 when not known
 
 varying vec4 v_color;
 varying vec2 v_texCoords;
@@ -30,11 +31,20 @@ void main(){
     vec4 m = texture2D(u_texture, v_texCoords);
     if(m.a < 0.02) discard;
     vec3 v = m.rgb / m.a;
+    // The gloss is taken from the one pixel of the map this point is on, not read between pixels: its top of range is a
+    // mark ("as glossy as the block"), and between a marked pixel and one with a gloss of its own the blend came out
+    // just under the mark - "polished metal" - a seam one pixel wide that mirrored the dark ground: the black stepped line
+    // along the inner edge of the steam generator's cap ring ("what is that black line?").
+    float blue = v.b;
+    if(u_texel.x > 0.0){
+        vec4 at = texture2D(u_texture, (floor(v_texCoords / u_texel) + 0.5) * u_texel);
+        if(at.a > 0.5) blue = at.b / at.a;
+    }
     // A height map (Surfaces.fromHeight): red = height, blue below the gap. It is written on as it is: a height has no
     // direction that would have to be turned or mirrored. The shading pass works the direction out from the heights
     // around each pixel (mshaders-shape.frag).
     if(v.b < 0.5 * (HEIGHT_BLUE + NORMAL_BLUE)){
-        float gloss = glossOf(v.b / HEIGHT_BLUE);
+        float gloss = glossOf(blue / HEIGHT_BLUE);
         gl_FragColor = vec4(v.r * m.a, 0.0, HEIGHT_BLUE * gloss * m.a, m.a);
         return;
     }
@@ -46,7 +56,7 @@ void main(){
     if(mirror > 1.5) n.y = -n.y;
     vec2 turn = v_color.rg * 2.0 - 1.0;
     n = vec2(n.x * turn.x - n.y * turn.y, n.x * turn.y + n.y * turn.x);
-    float gloss = glossOf((v.b - NORMAL_BLUE) / (1.0 - NORMAL_BLUE));
+    float gloss = glossOf((blue - NORMAL_BLUE) / (1.0 - NORMAL_BLUE));
     // written as colour times cover, and laid over what is there by that cover: along the edge of a turned layer the
     // direction then passes smoothly from the layer below to this one instead of in steps
     gl_FragColor = vec4((n * 0.5 + 0.5) * m.a, (NORMAL_BLUE + (1.0 - NORMAL_BLUE) * gloss) * m.a, m.a);

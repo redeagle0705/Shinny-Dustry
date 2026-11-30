@@ -154,6 +154,14 @@ public class Surfaces{
     private float headX, headY, headDegrees;
     /** For the moving parts of turrets (the two barrels of a duo): the place of each part sprite among the pictures of its block. */
     private static final ObjectIntMap<TextureRegion> partSlots = new ObjectIntMap<>();
+    /** A crafter's, generator's or separator's DrawDefault and DrawRegion sprites in drawing order (drawnParts), and its slot names. */
+    private static final ObjectMap<Block, Seq<DrawBlock>> partsOf = new ObjectMap<>();
+    private static final ObjectMap<Block, String[]> partNamesOf = new ObjectMap<>();
+
+    private static int indexOf(String[] names, String name){
+        for(int i = 0; i < names.length; i++) if(name.equals(names[i])) return i;
+        return -1;
+    }
     /** The values a part works its place out from, one set per depth of parts within parts. */
     private final DrawPart.PartParams[] partLevels = {new DrawPart.PartParams(), new DrawPart.PartParams(), new DrawPart.PartParams(), new DrawPart.PartParams()};
     /** The shading of the heads is laid on this much above the turret layer (Scene.queue); parts the game draws later than that are left out. */
@@ -206,6 +214,15 @@ public class Surfaces{
      * The same filtering the game gives its own sprites (Graphics > Linear Filtering): with it a turned sprite has smooth
      * edges. Read pixel by pixel instead, the shading of a turned rotator came out in jagged steps over smooth colour.
      */
+    /** One pixel of the texture all maps are in, in texture coordinates (0 while there is none). */
+    public float texelX(){
+        return atlas == null ? 0f : 1f / atlas.width;
+    }
+
+    public float texelY(){
+        return atlas == null ? 0f : 1f / atlas.height;
+    }
+
     private void applyFilter(){
         boolean linear = Core.settings.getBool("linear", true);
         if(atlas == null || (filtered != null && filtered == linear)) return;
@@ -534,7 +551,43 @@ public class Surfaces{
             for(int i = 0; i < names.length; i++) names[i] = block.name + (i + 1);
             return names;
         }
+        // a crafter, generator or separator drawn by a DrawBlock that lays sprites of its own over the base
+        // (DrawRegion: the steam generator's spinning "-turbine" and its "-cap", a press's "-top", ...): one picture per
+        // such sprite, by the sprite's name. Before, only the base had a map, and a turbine spinning on it was shaded
+        // with the base's directions under it - "why does the turbine's normal map look ignored?"
+        Seq<DrawBlock> drawn = drawnParts(block);
+        if(drawn != null){
+            Seq<String> names = Seq.with(block.name);
+            for(DrawBlock part : drawn){
+                if(!(part instanceof DrawRegion r) || !(r.region instanceof TextureAtlas.AtlasRegion named) || !r.region.found() || named.name == null) continue;
+                if(!names.contains(named.name, false)) names.add(named.name);
+            }
+            return names.toArray(String.class);
+        }
         return new String[]{block.name};
+    }
+
+    /**
+     * The sprites a crafter, generator or separator lays down, in the order its drawer draws them: DrawDefault (the base)
+     * and DrawRegion (a sprite of its own, maybe spinning), out of a DrawMulti and the DrawMultis in it. Null for a block
+     * drawn otherwise, or one with no DrawRegion.
+     */
+    private static Seq<DrawBlock> drawnParts(Block block){
+        DrawBlock drawer = block instanceof GenericCrafter b ? b.drawer
+            : block instanceof mindustry.world.blocks.power.PowerGenerator b ? b.drawer
+            : block instanceof Separator b ? b.drawer : null;
+        if(drawer == null) return null;
+        Seq<DrawBlock> out = new Seq<>();
+        flatten(drawer, out);
+        return out.contains(d -> d instanceof DrawRegion) ? out : null;
+    }
+
+    private static void flatten(DrawBlock drawer, Seq<DrawBlock> out){
+        if(drawer instanceof DrawMulti multi){
+            for(DrawBlock inner : multi.drawers) flatten(inner, out);
+        }else if(drawer instanceof DrawDefault || drawer instanceof DrawRegion){
+            out.add(drawer);
+        }
     }
 
     /** The name of a sprite of that block: "<block><suffix>" if the game has one, else the one shared by blocks of its size. */
@@ -710,6 +763,11 @@ public class Surfaces{
         }
         for(Block block : Vars.content.blocks()){
             String[] names = sprites(block);
+            Seq<DrawBlock> drawnParts = drawnParts(block);
+            if(drawnParts != null){
+                partsOf.put(block, drawnParts);
+                partNamesOf.put(block, names);
+            }
             for(int kind = 0; kind < 2; kind++){
                 for(int slot = 0; slot < names.length; slot++){
                     // (an empty slot: a layer that block does not have - a unit factory has no input arrow)
@@ -1400,6 +1458,32 @@ public class Surfaces{
             // Thruster.ThrusterBuild.drawCached(): the body sits still, the top turns with the building
             layer(pick(of, base), build.x, build.y, false, false, 0f);
             layer(pick(of, lid), build.x, build.y, false, false, build.rotdeg());
+            return true;
+        }
+        // a crafter, generator or separator whose drawer lays sprites of its own over the base: each where and as turned as
+        // DrawRegion.draw puts it - spinning by totalProgress() * rotateSpeed, from its own rotation, with the building
+        // if buildingRotate; a spinSprite only within a quarter turn (Drawf.spinSprite: the second copy it fades in is
+        // the same sprite a quarter turn back)
+        Seq<DrawBlock> parts = partsOf.get(block);
+        if(parts != null){
+            String[] names = partNamesOf.get(block);
+            boolean based = false;
+            for(DrawBlock part : parts){
+                if(part instanceof DrawDefault){
+                    if(!based) layer(pick(of, base), build.x, build.y, false, false, build.drawrot());
+                    based = true;
+                }else if(part instanceof DrawRegion r && r.region instanceof TextureAtlas.AtlasRegion named){
+                    if(!based){
+                        // no DrawDefault: the game draws no base sprite of the block's own name; nothing to put under the parts
+                        based = true;
+                    }
+                    int slot = names == null ? -1 : indexOf(names, named.name);
+                    if(slot < 1 || slot >= of[byNormal].length) continue;
+                    float degrees = build.totalProgress() * r.rotateSpeed + r.rotation + (r.buildingRotate ? build.rotdeg() : 0f);
+                    if(r.spinSprite) degrees = Mathf.mod(degrees, 90f);
+                    layer(pick(of, slot), build.x + r.x, build.y + r.y, false, false, degrees);
+                }
+            }
             return true;
         }
         // which of its sprites the game draws right now: a door's open one while it stands open (Door.DoorBuild.draw,

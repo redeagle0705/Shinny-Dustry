@@ -2047,3 +2047,16 @@ powershell -ExecutionPolicy Bypass -File tools\run-test.ps1 -Mods mshaders
 - 확인: 바위를 치운 장면에선 선 없음. 바위를 일부러 놓은 같은 장면에서 직전 빌드는 컨베이어 귀퉁이가 73->48로 어두워지고, 고친 빌드는 73 그대로.
 - 고침: mshaders-shadow-top.frag 블록끼리 AO에서 이웃이 바위(높이맵 alpha 0.40..0.60)면 타일 중심에서 0.45칸 둥근 테두리까지 거리를 잰다.
 - 시험 장면 문자열: put=air 로 둘레 바위를 치우고 put=boulder 로 놓음.
+## 노말맵: 크래프터/발전기의 DrawRegion 부품 (2026-11-30)
+- 제작자: steam-generator-turbine 노말맵이 무시되는 것 같다.
+- 원인: Surfaces는 일반 블록이면 바탕 스프라이트(블록 이름) 하나만 노말맵을 그렸다. 증기 발전기의 -turbine(회전)과 -cap은 drawer(DrawMulti 안의 DrawRegion)가 따로 그리는 스프라이트라 아예 읽히지 않았고, 그 위에 바탕의 방향이 그대로 깔렸다.
+- 고침: GenericCrafter / PowerGenerator / Separator의 drawer를 펼쳐 DrawDefault와 DrawRegion 순서대로 그린다. DrawRegion은 게임과 같이 totalProgress()*rotateSpeed + rotation (+ buildingRotate면 건물 방향), 위치 x/y 오프셋, spinSprite면 90도 안에서만 돌린다(게임은 90도 뒤 복사본을 겹쳐 그림). 같은 이름의 부품(터빈 두 장)은 한 그림을 같이 쓴다. 다른 크래프터의 -top, -rotator 같은 DrawRegion 부품도 이제 이름대로 노말맵을 그릴 수 있다.
+- DrawDefault가 없는 drawer는 게임도 블록 이름 스프라이트를 안 그리므로 바탕 맵도 안 그린다.
+- 확인: screenshots\turbine\zoom.png (왼쪽 이전, 오른쪽 이번). 정지한 발전기만 봤고, 돌아가는 모습은 아직 게임에서 못 봤다.
+## 광택: 픽셀 사이에서 섞이던 '블록 광택' 표시 (2026-11-30)
+- 제작자: 터빈 수정 뒤 증기 발전기 캡 링 안쪽 왼쪽 아래에 검은 계단 선이 보인다.
+- 찾기: 금속 반사(mshaders-normals-metal=0)를 끄면 선이 사라지고, 노말맵을 끄면 사라짐. 링 자체는 금속 켜고 끄고 색이 같고(ac7f34) 경계 한두 픽셀만 765827 -> 금속으로 읽힘.
+- 원인: 노말맵 그림의 파랑은 광택이고, 맨 위 값은 '자기 광택 없음, 블록 광택을 쓴다'는 표시다. 링(색 표에 없음 = 표시)과 가운데 회색(자기 광택 낮음) 사이를 텍스처가 섞어 읽으면 표시 바로 아래 값 = '자기 광택: 광택 금속'이 되어 한 픽셀 줄이 어두운 땅을 비췄다. 바탕 노란 조각 테두리의 점선도 같은 원인.
+- 고침: mshaders-normals.frag가 광택만은 그 점이 놓인 한 픽셀의 가운데에서 읽는다(u_texel = 그림 한 픽셀, Surfaces.texelX/Y, Scene의 normalShader.apply). 방향은 그대로 섞어 읽어 매끈함 유지.
+- 확인: 같은 장면에서 경계 픽셀 765827 -> a87e39 (금속 끈 값 a67d38과 같음). 회귀: 같은 실행에서 시험용 키 mshaders-test-gloss-blend=true(옛 방식)/false 로 기본 블록 장면 비교, 티타늄 벽/구리 벽/제련소/토륨 벽 모두 옛-새 차이가 옛-옛 잡음(반짝임 움직임)보다 작음.
+- 사진: screenshots\turbine\fix-zoom.png (왼쪽 전, 오른쪽 후).

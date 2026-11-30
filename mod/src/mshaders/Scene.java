@@ -526,7 +526,15 @@ public class Scene{
             headNormals = keep(new Kept());
             shapeFrom = normals;
             // drawn with the sprite batch, so with the vertex shader the batch uses
-            normalShader = new Shader(Vars.tree.get("shaders/default.vert").readString(), Vars.tree.get("shaders/mshaders-normals.frag").readString());
+            normalShader = new Shader(Vars.tree.get("shaders/default.vert").readString(), Vars.tree.get("shaders/mshaders-normals.frag").readString()){
+                @Override
+                public void apply(){
+                    // one pixel of the maps' texture: the gloss is read from the middle of a pixel (mshaders-normals.frag)
+                    // ("mshaders-test-gloss-blend": the old way, read between pixels - for comparing in tests only)
+                    boolean blend = Core.settings.getBool("mshaders-test-gloss-blend", false);
+                    set(this, "u_texel", blend ? 0f : surfaces.texelX(), blend ? 0f : surfaces.texelY());
+                }
+            };
             itemShader = new Shader(Vars.tree.get("shaders/default.vert").readString(), Vars.tree.get("shaders/mshaders-items.frag").readString());
             raw = keep(new Kept());
             for(FrameBuffer b : new FrameBuffer[]{objects, light, aim, before, after, glow, gameLight, raw, near, air, open, airLit}){
@@ -2169,5 +2177,9 @@ public class Scene{
 
     static void set(Shader s, String name, int value){
         if(s.hasUniform(name)) s.setUniformi(name, value);
+    }
+
+    static void set(Shader s, String name, float x, float y){
+        if(s.hasUniform(name)) s.setUniformf(name, x, y);
     }
 }
