@@ -27,6 +27,8 @@ import java.nio.*;
  *           tiles * unit. Worked out here, once, for the direction the sun is in - so the shadow shader reads ONE texel
  *           per block to know whether a point is in its shadow: at the place where the line from the point towards
  *           the sun enters the block's tiles (mshaders-shadow.frag, toOutline). Made again when the sun is moved.
+ *   alpha = how far from here what the block draws is, in tiles, 0 .. 1 (0 on the block): for the rim of shade
+ *           around it, which fades out from its drawn outline (beyond).
  *
  * A block whose sprite fills its tiles (all but 1.5% of it) has no slot and stays a plain square.
  *
@@ -139,10 +141,67 @@ public class Silhouettes{
     }
 
     private int make(Block block, int turned){
-        return make(outline(block), block.size, turned, false, false);
+        return make(outline(block), block.size, turned, false, false, headCover(block));
     }
 
     private int make(TextureRegion region, int size, int turned, boolean flipX, boolean flipY){
+        return make(region, size, turned, flipX, flipY, null);
+    }
+
+    /**
+     * Where a turret's head stands, over its tiles (cell texels per tile, like the outline): the head is what is tall,
+     * the base below it a flat plate, so the rim of shade around a turret follows its head and not the square of its
+     * base, which left the conveyor beside a breach black where the head is cut off and only the bare base corner shows
+     * ("I can still see it after your fix"). The head turns: a texel counts only if the head covers it in all four
+     * quarter turns - the body stays (most are as round as an octagon or a square), the barrel that points one way does
+     * not. (A disc as far as the head reaches on average was tried first: it cut off the flat sides of an octagon,
+     * and the shade beside a breach was all but gone.)
+     * @return null for a block that has no turning head
+     */
+    private float[] headCover(Block block){
+        if(!(block instanceof Turret turret) || !(turret.drawer instanceof DrawTurret)) return null;
+        TextureRegion head = block.region;
+        if(head == null || !head.found() || head.width < 8 || head.height < 8) return null;
+        float scale = Math.min(1f, room / (float)Math.max(head.width, head.height));
+
+        if(buffer == null){
+            buffer = new FrameBuffer(room, room);
+            pixels = Buffers.newByteBuffer(room * room * 4);
+        }
+        Draw.flush();
+        Mat before = new Mat(Draw.proj());
+        buffer.begin(Color.clear);
+        Draw.proj(new Mat().setOrtho(0f, 0f, room, room));
+        Draw.reset();
+        Draw.rect(head, room / 2f, room / 2f, head.width * scale, head.height * scale);
+        Draw.flush();
+        pixels.clear();
+        Gl.pixelStorei(Gl.packAlignment, 1);
+        Gl.readPixels(0, 0, room, room, Gl.rgba, Gl.unsignedByte, pixels);
+        buffer.end();
+        Draw.proj(before);
+
+        int size = block.size, n = size * cell, on = 0;
+        float[] cover = new float[n * n];
+        float c = room / 2f, px = 32f * scale;
+        for(int j = 0; j < n; j++){
+            for(int i = 0; i < n; i++){
+                float x = (i + 0.5f) / cell - size / 2f, y = (j + 0.5f) / cell - size / 2f, least = 1f;
+                for(int k = 0; k < 4 && least > 0f; k++){
+                    // turned k quarter turns: (x, y) -> (-y, x)
+                    float rx = k == 0 ? x : k == 1 ? -y : k == 2 ? -x : y, ry = k == 0 ? y : k == 1 ? x : k == 2 ? -y : -x;
+                    int sx = (int)(c + rx * px), sy = (int)(c + ry * px);
+                    float a = sx < 0 || sy < 0 || sx >= room || sy >= room ? 0f : (pixels.get((sy * room + sx) * 4 + 3) & 0xff) / 255f;
+                    least = Math.min(least, a);
+                }
+                cover[j * n + i] = least;
+                if(least >= 0.5f) on++;
+            }
+        }
+        // a head too small to say anything (a duo's is a quarter of its tile)
+        return on < n * n * 0.1f ? null : cover;
+    }
+    private int make(TextureRegion region, int size, int turned, boolean flipX, boolean flipY, float[] head){
         if(region == null || !region.found() || size < 1 || size > 16) return none;
         // only sprites that are as large as the block (a sprite of another size says nothing about the tiles)
         if(region.width < 8 || region.width != region.height || Math.abs(region.width - size * 32f) > 2f) return none;
@@ -192,8 +251,8 @@ public class Silhouettes{
                 if(c < 0.5f) empty++;
             }
         }
-        // it fills its tiles: a plain square
-        if(empty < n * n * 0.015f) return none;
+        // it fills its tiles: a plain square (unless a turret's head is to shape the shade around it)
+        if(empty < n * n * 0.015f && head == null) return none;
 
         // a place in the picture: rows of blocks, each row as tall as its tallest
         if(nextX + size > cells){
@@ -225,6 +284,7 @@ public class Silhouettes{
                 across[j * n + i] = sum / (reach * 2 + 1);
             }
         }
+        float[] beyond = beyond(cover, n), headFar = head == null ? null : beyond(head, n);
         for(int j = 0; j < n; j++){
             for(int i = 0; i < n; i++){
                 float sum = 0f;
@@ -232,7 +292,13 @@ public class Silhouettes{
                     if(j + d >= 0 && j + d < n) sum += across[(j + d) * n + i];
                 }
                 int green = Math.round(cover[j * n + i] * 255f), blue = Math.round(sum / (reach * 2 + 1) * 255f);
-                pixmap.set(sx * cell + i, sy * cell + j, 0xff000000 | green << 16 | blue << 8 | 0xff);
+                float far = beyond[j * n + i];
+                // a turret: from its head; its base, a low plate, only as if it began a third of a tile further out (a
+                // faint rim along it - without, the ground beside a turret's bare base corners looked lit right up to it)
+                if(headFar != null) far = Math.min(headFar[j * n + i], far + 0.35f);
+
+                int alpha = Math.round(Mathf.clamp(far) * 255f);
+                pixmap.set(sx * cell + i, sy * cell + j, 0xff000000 | green << 16 | blue << 8 | alpha);
             }
         }
         int slot = sx | sy << 8 | size << 16;
@@ -240,6 +306,35 @@ public class Silhouettes{
         if(!Float.isNaN(sunX)) towardsSun(sx, sy, size);
         dirty = true;
         return slot;
+    }
+
+    /**
+     * How far each texel is from what the block draws, in tiles (0 on the block, at most 1): the alpha of its slot. The
+     * soft dark rim round a block (ambient occlusion) fades out with this distance, so it follows the drawn outline - a
+     * cut corner, a round base - and not the square of the tiles ("can the ambient occlusion follow the shape of the
+     * block's picture?" - at a cut corner the darkness of the square stood in the empty corner).
+     */
+    private static float[] beyond(float[] cover, int n){
+        float[] out = new float[n * n];
+        int r = cell;
+        for(int j = 0; j < n; j++){
+            for(int i = 0; i < n; i++){
+                if(cover[j * n + i] >= 0.5f) continue;
+                float best = r * r * 4f;
+                for(int y = Math.max(0, j - r); y <= Math.min(n - 1, j + r); y++){
+                    int dy = y - j;
+                    if(dy * dy >= best) continue;
+                    for(int x = Math.max(0, i - r); x <= Math.min(n - 1, i + r); x++){
+                        if(cover[y * n + x] < 0.5f) continue;
+                        int dx = x - i;
+                        best = Math.min(best, dx * dx + dy * dy);
+                    }
+                }
+                // (from this texel's middle to the near edge of the nearest texel of the block)
+                out[j * n + i] = Math.max((float)Math.sqrt(best) - 0.5f, 0f) / cell;
+            }
+        }
+        return out;
     }
 
     /** Fills in the red of one slot: from every texel, how far towards the sun the block begins. */

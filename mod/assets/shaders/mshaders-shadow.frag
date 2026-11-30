@@ -44,7 +44,8 @@ const int MAX_TILES = 48;                  // tiles walked at most (about 17 til
 // (its slot, in tiles), blue = which tile of its block this is (x * 16 + y, from the lower left), alpha = size * 15 / 255.
 // Alpha 0: a plain square, or no block.
 // u_outlines (Silhouettes.java): the outlines, 16 texels per tile. green = how much the block covers there, blue = the
-// same blurred, red = how far from there towards the sun the block begins (1.0 = never, else 255 / FAR tiles).
+// same blurred, red = how far from there towards the sun the block begins (1.0 = never, else 255 / FAR tiles),
+// alpha = how far from there the block's drawn outline is, in tiles (0 on the block, at most 1).
 // What the shadow falls on (Occluders.floors): each tile's floor colour, alpha 0 on water; and the snow on the ground.
 // On a pale floor - snow above all - the light thrown back from all round fills the shadows in: they are lighter, softer
 // and blue with the sky ("the shadows are too sharp - on the snow that looks odd").
@@ -60,6 +61,12 @@ const float FAR = 24.0;       // Silhouettes.unit
 // What u_outlines says at the point q of a block (in tiles from the block's lower left corner).
 vec4 outlineAt(vec2 slot, float size, vec2 q){
     return texture2D(u_outlines, (slot + clamp(q, 0.04, size - 0.04)) / CELLS);
+}
+
+// How far the point q (in tiles from the block's lower left corner) is from what the block draws, in tiles: out to
+// its tiles' edge, and from there to its outline (alpha of u_outlines, Silhouettes.beyond).
+float beyond(vec2 slot, float size, vec2 q){
+    return length(q - clamp(q, 0.0, size)) + outlineAt(slot, size, q).a;
 }
 
 // How far from the point q, going along "light", the block begins, in tiles; 100 = it never does.
@@ -185,20 +192,31 @@ void main(){
     float rim = (1.0 - texture2D(u_texture, v_texCoords).r) / 0.71;
     if(u_shaped > 0.5 && rim > 0.01){
         // Around a block that is not drawn as a full square the rim follows what is drawn (the rim of the square
-        // showed as a darker square around every power node). The block is the one on this tile, or else on the
-        // nearest tile beside it.
+        // showed as a darker square around every power node). The rim is made again from the four tiles the game's
+        // mask blends here: a plain square adds its share just as the mask does (one half at its edge, nothing half a
+        // tile out); a block not drawn as a full square adds the same, but measured from its drawn outline (alpha of
+        // u_outlines), so it fades out round a cut corner as along a straight side. (Before, the rim of the squares
+        // was only made lighter by the one block found first - and where a conveyor lay at a launch pad's corner that
+        // was the conveyor: the pad's square rim stayed dark in its empty corner.)
         vec2 f = fract(p), side = vec2(f.x > 0.5 ? 1.0 : -1.0, f.y > 0.5 ? 1.0 : -1.0);
+        float squares = 0.0, drawn = 0.0;
         for(int i = 0; i < 4; i++){
             cell = floor(p) + (i == 1 ? vec2(side.x, 0.0) : i == 2 ? vec2(0.0, side.y) : i == 3 ? side : vec2(0.0));
-            vec4 shape = texture2D(u_shapes, (cell + 0.5) * u_tile) * 255.0;
+            vec2 uv = (cell + 0.5) * u_tile;
+            float dark = min((1.0 - texture2D(u_texture, uv).r) / 0.71, 1.0);
+            if(dark < 0.01) continue;
+            vec4 shape = texture2D(u_shapes, uv) * 255.0;
             if(shape.a > 7.0){
                 float size = floor(shape.a / 15.0 + 0.5), where = floor(shape.b + 0.5);
                 vec2 corner = cell - vec2(floor(where / 16.0), mod(where, 16.0));   // the block's lower left corner
-                // the blurred outline is one half at a straight edge of the block, less where the block is not
-                rim *= clamp(outlineAt(shape.rg, size, p - corner).b * 2.0, 0.0, 1.0);
-                break;
+                // (every tile of a block gives the same answer: the largest is kept, not the sum)
+                drawn = max(drawn, dark * clamp(0.5 - beyond(shape.rg, size, p - corner), 0.0, 1.0));
+            }else{
+                vec2 w = max(1.0 - abs(p - (cell + 0.5)), 0.0);
+                squares += w.x * w.y * dark;
             }
         }
+        rim = squares + drawn;
     }
     // (the game's mask holds 0.71 under a block: the same darkness at u_ao = 1)
     float ao = clamp(rim, 0.0, 1.0) * 0.71 * u_ao;

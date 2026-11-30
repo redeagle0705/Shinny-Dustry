@@ -52,7 +52,8 @@ const int MAX_TILES = 48;
 // (its slot, in tiles), blue = which tile of its block this is (x * 16 + y, from the lower left), alpha = size * 15 / 255.
 // Alpha 0: a plain square, or no block.
 // u_outlines (Silhouettes.java): the outlines, 16 texels per tile. green = how much the block covers there, blue = the
-// same blurred, red = how far from there towards the sun the block begins (1.0 = never, else 255 / FAR tiles).
+// same blurred, red = how far from there towards the sun the block begins (1.0 = never, else 255 / FAR tiles),
+// alpha = how far from there the block's drawn outline is, in tiles (0 on the block, at most 1).
 uniform sampler2D u_shapes;
 uniform sampler2D u_outlines;
 uniform float u_shaped;       // 1 when both are bound
@@ -195,25 +196,28 @@ void main(){
                 float taller = texture2D(u_heights, nuv).b * MAX_HEIGHT - own - 0.05;
                 if(taller <= 0.0) continue;
                 // how far this point is from that tile (0 at the shared edge or corner)
-                vec2 near = clamp(p, nb, nb + 1.0);
-                float d = length(p - near);
-                // A block not drawn as a full square darkens only where it really stands: by how much of it there is at
-                // the nearest point of that tile (blurred cover, from its outline). As a square, the empty cut corner of
-                // a launch pad and the open sides of a unit factory threw a dark band where nothing stands ("the ambient
-                // occlusion looks odd at unit factories and buildings with empty corners").
-                float cover = 1.0;
+                float d = length(p - clamp(p, nb, nb + 1.0));
+                // A boulder is round and a little smaller than its tile: from its round edge. (As a square its corner
+                // reached the conveyor beside it, and the darkness stopped in a straight line at the turret next to
+                // that - "doesn't the fixed one show a line too?")
+                float nkind = texture2D(u_heights, nuv).a;
+                if(nkind > 0.40 && nkind < 0.60) d = max(length(p - (nb + 0.5)) - 0.45, 0.0);
+                // A block not drawn as a full square darkens only where it really stands: the distance is measured to
+                // its drawn outline (alpha of u_outlines), so the darkness fades out round a cut corner as it does along
+                // a straight side. As a square, the empty cut corner of a launch pad and the open sides of a unit
+                // factory threw a dark band where nothing stands ("the ambient occlusion looks odd at unit factories and
+                // buildings with empty corners"). (Before, the cover was read a quarter of a tile inside the tile - at a
+                // cut corner that is on the block, and the corner stayed dark: "can it follow the block's picture?")
                 if(u_shaped > 0.5){
                     vec4 nshape = texture2D(u_shapes, nuv) * 255.0;
                     if(nshape.a > 7.0){
                         float nsize = floor(nshape.a / 15.0 + 0.5), nwhere = floor(nshape.b + 0.5);
                         vec2 ncorner = nb - vec2(floor(nwhere / 16.0), mod(nwhere, 16.0));
-                        // (read a quarter of a tile inside that tile: on its very edge the blurred cover is half even
-                        // where the block is solid, and its solid sides cast only half the darkness)
-                        vec2 inward = clamp(nb + 0.5 - near, vec2(-0.25), vec2(0.25));
-                        cover = outlineAt(nshape.rg, nsize, near + inward - ncorner).b;
+                        vec2 q = p - ncorner;
+                        d = length(q - clamp(q, 0.0, nsize)) + outlineAt(nshape.rg, nsize, q).a;
                     }
                 }
-                occl = max(occl, (1.0 - smoothstep(0.0, 0.5, d)) * min(0.35 + taller * 0.45, 1.0) * cover);
+                occl = max(occl, (1.0 - smoothstep(0.0, 0.5, d)) * min(0.35 + taller * 0.45, 1.0));
             }
         }
         occl *= 0.5 * u_ao;
