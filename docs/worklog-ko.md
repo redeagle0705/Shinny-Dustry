@@ -2196,3 +2196,10 @@ powershell -ExecutionPolicy Bypass -File tools\run-test.ps1 -Mods mshaders
 - 전에는 뜨거운 건물(HeatHaze/HitHeat)과 빔(SnowCover.stamp → 녹는 지도, 20초에 걸쳐 다시 덮임)만 녹였음.
 - 고침(SnowCover.heatStamps, 6프레임마다 화면+16타일): 불(Fires.has), 뜨거운 웅덩이(Puddles.get, 액체 온도 > 0.5 - 쏟아진 광재), 뜨거운 바닥(뜨거운 액체를 내는 바닥 = 녹은 광재, 열 속성 = 마그마·뜨거운 바위)을 빔처럼 stamp() - 그 위 블록의 눈도 같이 녹음.
 - 테스트킷 puddle=액체@양@dx@dy. 확인 screenshots\snowmelt\t1\c.png(눈 내리는 중: 광재 바닥, 불, 광재 웅덩이 둘레가 맨땅).
+
+### 줌아웃: 공장 불빛 출렁임이 그림자를 반짝이게 하던 것 (2026-12-02)
+- 제작자: 실리콘 제련소 같은 공장 불빛이 진짜 불처럼 커졌다 작아졌다 하는 효과 때문에, 줌아웃하면 그림자가 엄청 반짝임.
+- 원인: FurnaceFire의 불빛 출렁임(크기·세기)이 램프 빛 그림에 들어가고, 해 그림자는 램프 빛만큼 옅어짐(u_fill) → 공장이 많이 보이는 줌아웃에서 그림자 곳곳이 따로따로 깜빡임.
+- 고침: 출렁임 정도를 줌에 따라 줄임(FurnaceFire.calm): 타일당 화면 24픽셀 이상이면 그대로, 14픽셀 이하면 멈춤(불빛·불꽃 크기 고정, 게임 쪽 absin 출렁임도). 시험 키 mshaders-test-flickerfar=true(옛 방식).
+- 확인(screenshots\zoomsparkle\t10, zoom=1): 옛 방식은 프레임마다 불꽃 크기가 바뀌고, 지금은 고정. 실제 큰 기지에서 그림자 반짝임은 못 봄.
+- 지나가며 본 것(안 고침): 모양 블록(터렛 등)의 외곽선 그림자 줄무늬가 줌아웃에서 픽셀보다 가늘어 화면을 움직이면 일렁일 수 있음(t6).

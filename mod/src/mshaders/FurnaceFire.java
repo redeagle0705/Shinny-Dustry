@@ -87,7 +87,18 @@ public class FurnaceFire extends DrawFlame{
 
     /** A flicker, about 0.75 .. 1.15, of its own for each building: a few waves of different speeds. */
     private static float flicker(float t, float seed){
-        return 0.95f + 0.09f * Mathf.sin(t * 0.23f + seed) + 0.07f * Mathf.sin(t * 0.61f + seed * 1.7f) + 0.05f * Mathf.sin(t * 1.37f + seed * 2.3f);
+        return 0.95f + calm() * (0.09f * Mathf.sin(t * 0.23f + seed) + 0.07f * Mathf.sin(t * 0.61f + seed * 1.7f) + 0.05f * Mathf.sin(t * 1.37f + seed * 2.3f));
+    }
+
+    /**
+     * How much the fire flickers at this zoom: 1 close up, falling to 0 zoomed far out, where a whole base of furnaces
+     * breathing in and out at once looked like the screen pulsing (the maker: the light growing and shrinking like a
+     * real fire is better left out when zoomed out). By screen pixels a tile: 1 from 24, 0 at 14 and below.
+     */
+    static float calm(){
+        if(Core.settings.getBool("mshaders-test-flickerfar", false)) return 1f;   // test key: as before, at every zoom
+        float tilePx = Core.graphics.getWidth() / Math.max(Core.camera.width, 1f) * Vars.tilesize;
+        return Mathf.clamp((tilePx - 14f) / 10f);
     }
 
     /** The fire's colour at that heat: embers deep red, burning orange, with a touch of the block's own flame colour. */
@@ -145,6 +156,6 @@ public class FurnaceFire extends DrawFlame{
         if(w <= 0.001f) return;
         float f = flicker(Time.time, build.id * 13.7f % 100f);
         tone(c2, w);
-        Drawf.light(build.x + flameX, build.y + flameY, (lightRadius + Mathf.absin(lightSinScl, lightSinMag)) * (0.85f + 0.25f * (f - 0.75f)), c2, lightAlpha * w * f);
+        Drawf.light(build.x + flameX, build.y + flameY, (lightRadius + Mathf.absin(lightSinScl, lightSinMag * calm())) * (0.85f + 0.25f * (f - 0.75f)), c2, lightAlpha * w * f);
     }
 }
