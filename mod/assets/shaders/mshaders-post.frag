@@ -861,6 +861,9 @@ void main(){    vec2 uv = v_texCoords;
             // (never below nothing: the contrast above can leave the darkest channels a little under 0)
             shine = min(added * lit, max(color, vec3(0.0)));
             whole = smoothstep(0.06, 0.20, m) * smoothstep(0.75, 0.92, top) * sharp;
+            // where a bright shot covers the pixel (mshaders-glow.frag, alpha: from the game's bloom buffer) the pixel is
+            // the shot's, however little it added - a white flame over ice or snow (the maker: "on ice the shadow bug is back")
+            whole = max(whole, texture2D(u_added, uv).a);
         }
 #endif
         vec3 base = color - shine;
@@ -871,6 +874,10 @@ void main(){    vec2 uv = v_texCoords;
         // (bright and strongly coloured: not pale sand or snow, which only reflect)
         float hi = max(color.r, max(color.g, color.b)), lo = min(color.r, min(color.g, color.b));
         float glow = smoothstep(0.75, 0.95, hi) * smoothstep(0.50, 0.75, hi - lo);
+        // ... but only where some light is: things that really glow (slag, a working furnace, a lamp) give light of
+        // their own; bright paint does not (the maker: "at night some blocks' colours glow with no light" - the
+        // yellow and orange of the sandbox blocks stayed as by day in the dark)
+        glow *= smoothstep(0.03, 0.20, max(lamp.r, max(lamp.g, lamp.b)));
         moon = mix(moon, color * 0.85, glow * 0.6);
         // (a little less colour in what the light falls on: cold light on grass came out neon green)
         vec3 night = moon + mix(vec3(g), color, 0.7) * lamp * 1.0;

@@ -79,28 +79,117 @@ public class Silhouettes{
         return made == none ? none : made & 0xffff;
     }
 
-    /** @return the picture, brought up to date for where the sun is; null while it holds nothing */
+    /**
+     * @return the picture for where the sun is now (as of the last update()); null while it holds nothing. Between a
+     * new slot and the next update() this is the CPU's picture, whose red for that slot was made for the sun of then.
+     */
     public Texture texture(){
         if(pixmap == null) return null;
-        float x = ShaderMod.sunX(), y = ShaderMod.sunY();
-        if(x != sunX || y != sunY){
-            sunX = x;
-            sunY = y;
-            for(int i = 0; i < taken.size; i++){
-                int slot = taken.get(i);
-                towardsSun(slot & 0xff, slot >> 8 & 0xff, slot >> 16);
+        upload();
+        if(gpuFailed){
+            // (no GPU pass: the red made again on the CPU, in steps, as it was before)
+            float x = ShaderMod.sunX(), y = ShaderMod.sunY();
+            if(Float.isNaN(sunX) || Math.abs(Mathf.angle(x, y) - Mathf.angle(sunX, sunY)) >= 0.5f || Core.settings.getBool("mshaders-test-cpusun", false)){
+                if(x != sunX || y != sunY){
+                    sunX = x;
+                    sunY = y;
+                    for(int i = 0; i < taken.size; i++){
+                        int slot = taken.get(i);
+                        towardsSun(slot & 0xff, slot >> 8 & 0xff, slot >> 16);
+                    }
+                    dirty = true;
+                    upload();
+                }
             }
-            dirty = true;
+            return texture;
         }
+        return towards != null && !stale ? towards.getTexture() : texture;
+    }
+
+    private void upload(){
         if(texture == null){
             texture = new Texture(pixmap);
             texture.setFilter(TextureFilter.linear, TextureFilter.linear);
             dirty = false;
+            stale = true;
         }else if(dirty){
             texture.draw(pixmap);
             dirty = false;
+            stale = true;
         }
-        return texture;
+    }
+
+    /** The red worked out on the GPU (mshaders-towards.frag): one quad per slot. */
+    private FrameBuffer towards;
+    private Shader towardsShader;
+    /** The GPU picture is behind the CPU one (a slot added since) or was never made. */
+    private boolean stale = true, gpuFailed;
+    private float doneX = Float.NaN, doneY = Float.NaN;
+
+    /**
+     * Brings the outlines up to date for where the sun is now - every frame the sun has moved, however little: on the
+     * GPU only the slots in use are walked, so the shadows turn smoothly. (On the CPU each step of the sun walked every
+     * slot again and uploaded the whole picture, and the sun was moved in steps to keep that rare: the shadows changed
+     * in jerks, "it looks like it lags".) To be called outside the frame's drawing (Trigger.preDraw).
+     */
+    public void update(){
+        if(pixmap == null || failed) return;
+        if(Core.settings.getBool("mshaders-test-cpusun", false)) gpuFailed = true;
+        if(gpuFailed){
+            texture();
+            return;
+        }
+        upload();
+        float x = ShaderMod.sunX(), y = ShaderMod.sunY();
+        if(!stale && x == doneX && y == doneY) return;
+        int size = cells * cell;
+        try{
+            if(towardsShader == null){
+                towardsShader = new Shader(Cutaway.VERT, mindustry.Vars.tree.get("shaders/mshaders-towards.frag").readString()){
+                    @Override
+                    public void apply(){
+                        texture.bind(1);
+                        Gl.activeTexture(Gl.texture0);
+                        setUniformi("u_base", 1);
+                        setUniformf("u_sun", doneX, doneY);
+                        setUniformf("u_size", size);
+                    }
+                };
+            }
+            if(towards == null){
+                towards = new FrameBuffer(size, size);
+                towards.getTexture().setFilter(TextureFilter.linear, TextureFilter.linear);
+            }
+        }catch(Throwable t){
+            Log.err("[mshaders] block outlines on the GPU unavailable, worked out on the CPU", t);
+            gpuFailed = true;
+            texture();
+            return;
+        }
+        doneX = x;
+        doneY = y;
+        // (for a slot made before the next update: its red on the CPU, for this sun)
+        sunX = x;
+        sunY = y;
+        Draw.flush();
+        Mat before = new Mat(Draw.proj());
+        towards.begin(Color.clear);
+        Draw.proj(new Mat().setOrtho(0f, 0f, size, size));
+        Draw.blend(Blending.disabled);
+        Draw.shader(towardsShader);
+        for(int i = 0; i < taken.size; i++){
+            int slot = taken.get(i), sx = slot & 0xff, sy = slot >> 8 & 0xff, tiles = slot >> 16;
+            // (the corner and size ride in the vertex colour; + 0.5 so that packing into 8 bits gives the same number back)
+            Draw.color((sx + 0.5f) / 255f, (sy + 0.5f) / 255f, (tiles + 0.5f) / 255f, 1f);
+            Draw.rect(Core.atlas.white(), (sx + tiles / 2f) * cell, (sy + tiles / 2f) * cell, tiles * cell, tiles * cell);
+        }
+        Draw.flush();
+        Draw.shader();
+        Draw.blend();
+        Draw.reset();
+        towards.end();
+        Draw.proj(before);
+        stale = false;
     }
 
     /** The sprite that shows the outline of the block: the base of a turret (its head turns and overhangs), else the block's picture. */

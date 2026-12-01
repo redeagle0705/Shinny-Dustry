@@ -30,6 +30,7 @@ uniform float u_shape;         // strength, 1 = default
 uniform float u_day;           // how much daylight there is: 1 on a bright map, what the darkness leaves on a dark one
 uniform vec2 u_sunDir;         // direction towards the sun on the ground, length 1
 uniform float u_aimed;         // 1 when u_aim holds this frame's light directions
+uniform float u_opened;        // 1 when u_aim's blue holds how much of the lamps' light gets past the blocks (Scene.prepareShape)
 uniform float u_glint;         // metal glint strength, 0 = off
 uniform float u_band;          // strength of the drifting sun band
 uniform float u_bandWave;      // 2 = sun through gaps in clouds, 1 = a winding band at random, 0 = straight bands one after another
@@ -343,6 +344,10 @@ void main(){    vec2 world = v_texCoords * u_resolution + u_campos;
     float shiny = mix(mix(gloss, max(gloss, 0.72), wet), max(gloss, 0.97), puddle);
     float keen = pow(4.0, shiny * 2.0 - 1.0), much = shiny * 2.0, mirror = shiny * sqrt(shiny), tight = mix(6.0, 48.0, shiny);
     vec3 spark = vec3(0.0);
+    // How much of the lamps' light gets here past the blocks (blue of u_aim, mshaders-light.frag mode 1): the lamps
+    // light the faces only that much (the maker: "normal maps look lit even when a shadow blocks the light"). Taken
+    // over all lamps together - a point that one lamp reaches and another does not gets each of them half.
+    float opened = u_opened > 0.5 ? texture2D(u_aim, v_texCoords).b : 1.0;
     for(int i = 0; i < MAX_LIGHTS; i++){
         if(i >= u_count) break;
         vec4 l = u_lights[i];
@@ -387,7 +392,7 @@ void main(){    vec2 world = v_texCoords * u_resolution + u_campos;
         }
         if(dist >= l.z) continue;
         float f = 1.0 - dist / l.z;
-        float weight = f * f * strength * 1.3;                   // the same fall-off as the light itself (mshaders-light.frag)
+        float weight = f * f * strength * 1.3 * opened;          // the same fall-off as the light itself (mshaders-light.frag)
         // where the light comes from: the source hangs a little above the ground, so right next to it the light
         // falls almost straight down, far from it almost sideways
         vec3 from = normalize(vec3(d, 10.0 + 0.08 * l.z + high));

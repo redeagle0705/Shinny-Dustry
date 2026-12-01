@@ -379,8 +379,14 @@ public class Scene{
                 @Override
                 public void apply(){
                     before.getTexture().bind(1);
+                    // the game's bloom buffer: the shots and effects of this frame alone (mshaders-glow.frag, alpha)
+                    var bloom = Vars.renderer.bloom;
+                    boolean shots = bloom != null && bloom.buffer() != null && !Core.settings.getBool("mshaders-test-nocover", false);
+                    if(shots) bloom.buffer().getTexture().bind(2);
                     after.getTexture().bind(0);
                     set(this, "u_before", 1);
+                    set(this, "u_shots", 2);
+                    set(this, "u_hasShots", shots ? 1f : 0f);
                 }
             };
             deepShader = new Shader(vert, Vars.tree.get("shaders/mshaders-deep.frag").readString()){
@@ -407,6 +413,7 @@ public class Scene{
                     shapeFrom.getTexture().bind(0);
                     set(this, "u_aim", 2);
                     set(this, "u_aimed", shapeAimed ? 1f : 0f);
+                    set(this, "u_opened", shapeAimed && !Core.settings.getBool("mshaders-test-noopened", false) ? 1f : 0f);
                     set(this, "u_shape", ShaderMod.percent(ShaderMod.normalsStrength, 100));
                     set(this, "u_metal", Math.max(ShaderMod.percent(ShaderMod.normalsMetal, 100), 0f));
                     // units are not lit by the glow they carry themselves, unless the player wants that
@@ -603,7 +610,8 @@ public class Scene{
                 // lamps' light to unit 2 - the outlines took the lamps' place: for that frame the whole screen read as
                 // lit, and the sun shadows were gone. Each step of the turning sun one frame blinked ("it sparkles only
                 // while the shadows turn"; it stopped with "light stopped by blocks" off, which brings in the lamps' light).
-                occluders.outlines();
+                // (worked out on the GPU every frame the sun has moved: Silhouettes.update)
+                occluders.updateOutlines();
                 Gl.activeTexture(Gl.texture0);
             }
         });
@@ -783,8 +791,9 @@ public class Scene{
         if(shapeLit) pickLights();
         // the glow of the ground is not among them: where it comes from at each tile is worked out apart (GlowField)
         if(tap != null && groundLevel() > 0f) glowField.build(tap.ground);
-        // "the direction most light comes from" is now only needed by the glint
-        if(wantGlint && lightMask != null && tap != null){
+        // "the direction most light comes from" for the glint, and (blue) how much of the lamps' light gets past the
+        // blocks, for the normal maps: their lamps are taken one by one with nothing in the way
+        if((wantGlint || shapeLit) && lightMask != null && tap != null){
             Blending.disabled.apply();
             aimPass();
             aimFrame = Core.graphics.getFrameId();

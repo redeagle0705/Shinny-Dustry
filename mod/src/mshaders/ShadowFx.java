@@ -219,8 +219,8 @@ public class ShadowFx{
         if(minutes <= 0) return 1f;
         double phase = Vars.state.tick / (minutes * 3600.0);
         float length = 1f + 0.6f * (float)Math.sin(phase * Math.PI * 2.0);
-        // in small steps, not a hair every frame (that made the shadow edges shimmer), as Daytime does
-        if(Float.isNaN(heldLength) || Math.abs(length - heldLength) >= lengthStep()) heldLength = length;
+        // every frame (steps only with the test key, as Daytime)
+        if(!Core.settings.getBool("mshaders-test-sunsteps", false) || Float.isNaN(heldLength) || Math.abs(length - heldLength) >= lengthStep()) heldLength = length;
         return heldLength;
     }
 

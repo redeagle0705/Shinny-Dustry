@@ -276,6 +276,8 @@ void main(){
     vec3 sum = vec3(0.0);
     vec2 aim = vec2(0.0);
     float most = 0.0, total = 0.0;
+    // mode 1: how much light the lamps would give here with nothing in the way, and how much gets through
+    float want = 0.0, through = 0.0;
 
     // units in the way of light: where this point is on top of one, the ray starts from its top
     float standing = 0.0, jitter = 0.0;
@@ -349,16 +351,22 @@ void main(){
             total += f;
         }else{
             float f = 1.0 - dist / l.z;
+            float lum = dot(c, vec3(0.299, 0.587, 0.114));
+            want += f * f * strength * lum;
             f = f * f * strength * open;
             sum += c * f;
-            aim += d / max(along, 0.001) * sideways * f * dot(c, vec3(0.299, 0.587, 0.114));
+            aim += d / max(along, 0.001) * sideways * f * lum;
+            through += f * lum;
         }
     }
 
     if(u_mode == 0){
         gl_FragColor = vec4(sum, 1.0);
     }else if(u_mode == 1){
-        gl_FragColor = vec4(0.5 + 0.5 * clamp(aim, -1.0, 1.0), 0.0, 1.0);
+        // blue: the share of the lamps' light that gets here past the blocks (1 where no lamp reaches) - the normal maps
+        // light a face by the lamps only as much as this (mshaders-shape.frag: a block behind a wall showed its faces
+        // lit by the lamp on the far side of the wall)
+        gl_FragColor = vec4(0.5 + 0.5 * clamp(aim, -1.0, 1.0), want > 0.0005 ? clamp(through / want, 0.0, 1.0) : 1.0, 1.0);
     }else if(u_mode == 3){
         gl_FragColor = vec4(vec3(most), 1.0);
     }else{

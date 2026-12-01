@@ -363,4 +363,9 @@ public class Occluders{
     public Texture outlines(){
         return silhouettes.texture();
     }
+
+    /** Brings the outlines up to date for where the sun is now (Silhouettes.update); outside the frame's drawing. */
+    public void updateOutlines(){
+        silhouettes.update();
+    }
 }

@@ -31,9 +31,10 @@ public class Daytime{
     /** Worked out once a frame (sunX/sunY are asked for by many things, per unit and per smoke puff). */
     private static float sunX = 0.7071f, sunY = 0.7071f, length = 1f;
 
-    // The sun is moved in small steps, not a little every frame: a shadow cast along a direction that changes by a
-    // hair each frame shimmers along its edges ("the shadows sparkle a lot"). Held until the true place is a step
-    // away, then put there.
+    // The sun was once moved in small steps (held until the true place was a step away): each step the outlines of the
+    // blocks were walked again on the CPU and uploaded, and the shadows changed in jerks ("it looks like it lags").
+    // The outlines are now worked out on the GPU (Silhouettes.update) and the sun moves every frame; the steps are
+    // left for the test key mshaders-test-sunsteps.
     private static float heldTurn = Float.NaN, heldLength = Float.NaN;
 
     /** The campaign's light at a sector for a turn of its planet (as Sector.getLight, at any rotation). */
@@ -64,7 +65,7 @@ public class Daytime{
                 own = menuTime || Core.settings.getBool(ShaderMod.dayOwn, false);
             }else if(sector != null && sector.planet.updateLighting && !(sector.preset != null && sector.preset.noLighting)){
                 if(Core.settings.getBool(ShaderMod.dayCampaign, true)){
-                    float rotation = sector.planet.getRotation();
+                    float rotation = sector.planet.getRotation() + clientLead(sector.planet);
                     float light = lightAt(sector, rotation);
                     // morning or evening: whether the light is about to grow or to fall, a little further on in the
                     // planet's turn (at first it was learnt from how the light changed over time - guessed on the first
@@ -102,12 +103,43 @@ public class Daytime{
         // (steps under a pixel at the tip of the longest shadow, as ShadowFx.lengthStep)
         float lstep = ShadowFx.lengthStep();
         float turnStep = (float)Math.toDegrees(lstep) * 0.8f;
-        if(Float.isNaN(heldTurn) || Math.abs(turn - heldTurn) >= turnStep) heldTurn = turn;
+        // (every frame since the outlines are worked out on the GPU - Silhouettes.update; test key: the old steps)
+        boolean steps = Core.settings.getBool("mshaders-test-sunsteps", false);
+        if(!steps || Float.isNaN(heldTurn) || Math.abs(turn - heldTurn) >= turnStep) heldTurn = turn;
         sunX = Mathf.cosDeg(set + heldTurn);
         sunY = Mathf.sinDeg(set + heldTurn);
         float l = Mathf.clamp(0.7f / Math.max(e, 0.3f), 0.6f, 1.9f);
-        if(Float.isNaN(heldLength) || Math.abs(l - heldLength) >= lstep) heldLength = l;
+        if(!steps || Float.isNaN(heldLength) || Math.abs(l - heldLength) >= lstep) heldLength = l;
         length = heldLength;
+    }
+
+    /** The campaign clock as this client runs it on between the server's whole seconds (clientLead). */
+    private static double clientSeconds = Double.NaN;
+    private static long clientFrame = -1;
+
+    /**
+     * How much further the planet has turned than the game says, on a client of a multiplayer game. There the game's
+     * clock (Universe.secondsf) is the server's whole seconds - the client does not run it on in between - so the sun,
+     * and every shadow with it, jumped once a second. Here it is run on with the frame time and kept within a second
+     * and a half of the server's (pulled back gently, never jumped, unless it is far off: a new map, a long stall).
+     */
+    private static float clientLead(mindustry.type.Planet planet){
+        if(!Vars.net.client() || planet.tidalLock || planet.rotateTime <= 0f || Core.settings.getBool("mshaders-test-sunsteps", false)){
+            clientSeconds = Double.NaN;
+            return 0f;
+        }
+        float server = Vars.universe.secondsf();
+        long now = Core.graphics.getFrameId();
+        if(Double.isNaN(clientSeconds) || Math.abs(clientSeconds - server) > 4.0){
+            clientSeconds = server;
+        }else if(now != clientFrame){
+            if(!Vars.state.isPaused()) clientSeconds += Core.graphics.getDeltaTime();
+            // behind the server, or more than a second and a half ahead of it: pulled towards it a little each frame
+            if(clientSeconds < server) clientSeconds += (server - clientSeconds) * 0.05;
+            else if(clientSeconds > server + 1.5) clientSeconds -= (clientSeconds - server - 1.5) * 0.05;
+        }
+        clientFrame = now;
+        return (float)(clientSeconds - server) / (planet.rotateTime / 360f);
     }
 
     /** Whether there is a time of day now. */

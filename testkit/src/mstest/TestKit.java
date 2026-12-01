@@ -876,6 +876,26 @@ public class TestKit extends Mod{
                     }
                     if(seen == 0) line("  no " + a[0] + " in this map");
                 }
+                case "floorhere" -> {
+                    // floorhere=NAME@R: that floor on every tile within R tiles of the camera (buildings kept)
+                    String[] a = v.split("@");
+                    var floor = Vars.content.block(a[0]);
+                    int r = a.length > 1 ? Integer.parseInt(a[1]) : 15;
+                    int cx = (int)((camSet ? camX : Core.camera.position.x) / Vars.tilesize), cy = (int)((camSet ? camY : Core.camera.position.y) / Vars.tilesize);
+                    if(floor == null || !floor.isFloor()){
+                        line("  not a floor: " + a[0]);
+                    }else{
+                        for(int x = cx - r; x <= cx + r; x++) for(int y = cy - r; y <= cy + r; y++){
+                            var t = Vars.world.tile(x, y);
+                            if(t == null) continue;
+                            if(t.build == null && t.block() != Blocks.air) t.setAir();
+                            t.setFloor(floor.asFloor());
+                            t.setOverlay(Blocks.air);
+                        }
+                        Vars.renderer.blocks.floor.reload();
+                        line("  floor " + a[0] + " around " + cx + "," + cy + " r " + r);
+                    }
+                }
                 case "resave" -> {
                     // resave=IN@OUT: a campaign save (copied into the test profile) written again with no sector, for a
                     // scene behind the menu - loaded as a sector, the game would take it for that sector of the campaign
