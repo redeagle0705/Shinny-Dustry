@@ -145,6 +145,12 @@ public class Blasts{
         if(marks) mark(e.x, e.y, Time.time - e.time, far);
     }
 
+    /** A scorch mark from elsewhere (a fire that burnt there, Burns.java), now, as from a blast that far. */
+    static void scorch(float x, float y, float far){
+        if(!Core.settings.getBool(ShaderMod.blastsOn, true) || ShaderMod.percent(ShaderMod.blastsScorch, 100) <= 0f) return;
+        mark(x, y, Time.time, far);
+    }
+
     private static void mark(float x, float y, float at, float far){
         // only on ground that takes it (not on water or deep liquid, as the game's own decals)
         var tile = Vars.world.tileWorld(x, y);

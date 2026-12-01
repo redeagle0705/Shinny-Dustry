@@ -8,7 +8,8 @@
 # The window is not maximized: DesktopLauncher reads -maximized / -width / -height (DesktopLauncher.java:77-78, 95).
 param([string[]]$Mods = @("mshaders", "mshaders-testkit"), [string]$Shots = "", [string]$Out = "screenshots\run", [string]$Map = "archipelago", [string]$Find = "",
       [int]$Wait = 90, [int]$Width = 1280, [int]$Height = 720, [int]$TimeoutSec = 180,
-      [string]$JavaOptions = "")   # -JavaOptions: more JVM options, ";" between them (for example a Java Flight Recorder recording)
+      [string]$JavaOptions = "",   # -JavaOptions: more JVM options, ";" between them (for example a Java Flight Recorder recording)
+      [string]$ProfileName = "profile")   # -ProfileName: another data folder in this project (a second game at the same time, e.g. joining the first)
 
 $ErrorActionPreference = "Stop"
 $Mods = @($Mods | ForEach-Object { $_ -split "," } | Where-Object { $_ -ne "" })   # "-File" passes a,b as one string
@@ -22,7 +23,7 @@ $java = Join-Path $LocalJdkBin "javaw.exe"
 $expected = @("36d94941a1639478ad1d9be25a9d802c6f77552f400c6da0338b7b019f63a0d1", "6dd6da921d5021a84823456e05b477ee8de8511990d40de850b37dd0905152f2")
 if ($expected -notcontains (Get-FileHash -Algorithm SHA256 $jar).Hash.ToLower()) { throw "Mindustry.jar is not an official v160.7 or v160.8 release" }
 
-$profileDir = Join-Path $root "profile"
+$profileDir = Join-Path $root $ProfileName
 $appdata = Join-Path $profileDir "appdata"
 $data = Join-Path $appdata "Mindustry"
 $modsDir = Join-Path $data "mods"

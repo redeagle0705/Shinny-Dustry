@@ -191,6 +191,53 @@ public class TestKit extends Mod{
     float[] beamPos;
     byte[] lastFrame;
     int flickerFrames, flickerCount = 8;
+    int bolts, burn;
+    float lastBurn = -1000f;
+    boolean rtsHooked, rtsDriven;
+    int rtsGot, rtsLeft, rtsSent;
+    float rtsEvery = 60f, rtsLast;
+
+    void rtsStep(){
+        if(rtsLeft <= 0 || Vars.state.isMenu() || Time.time - rtsLast < rtsEvery) return;
+        rtsLast = Time.time;
+        rtsLeft--;
+        var input = Vars.control.input;
+        int all = 0, commandable = 0;
+        float sx = 0f, sy = 0f;
+        input.selectedUnits.clear();
+        for(var u : mindustry.gen.Groups.unit){
+            if(u.team != Vars.player.team()) continue;
+            all++;
+            if(u.isCommandable()){
+                commandable++;
+                input.selectedUnits.add(u);
+                sx += u.x;
+                sy += u.y;
+            }
+        }
+        if(commandable == 0){
+            line("  [" + Time.millis() + "] rts: team " + Vars.player.team() + " units " + all + ", none can be commanded - nothing sent");
+            return;
+        }
+        // to a point 6 tiles to one side of where they stand, the other side next time
+        // what a drag over them would pick (the game's own selection: the team's unit tree), and the tree's bounds
+        float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+        for(var u : input.selectedUnits){
+            minX = Math.min(minX, u.x); minY = Math.min(minY, u.y); maxX = Math.max(maxX, u.x); maxY = Math.max(maxY, u.y);
+        }
+        var picked = input.selectedCommandUnits(minX - 8f, minY - 8f, maxX - minX + 16f, maxY - minY + 16f).size;
+        var tree = Vars.player.team().data().tree();
+        var wb = Vars.world.getQuadBounds(new arc.math.geom.Rect());
+        line("  [" + Time.millis() + "] rts: a drag over them picks " + picked + " of " + commandable + "; unit tree bounds " + (int)tree.bounds.x + "," + (int)tree.bounds.y + " " + (int)tree.bounds.width + "x" + (int)tree.bounds.height + ", world " + (int)wb.width + "x" + (int)wb.height + ", units around tile " + (int)(minX / 8) + "," + (int)(minY / 8));
+        float side = (rtsSent % 2 == 0 ? 48f : -48f);
+        arc.math.geom.Vec2 world = new arc.math.geom.Vec2(sx / commandable + side, sy / commandable);
+        arc.math.geom.Vec2 screen = Core.camera.project(world.cpy());
+        input.commandMode = true;
+        input.commandTap(screen.x, screen.y);
+        rtsSent++;
+        line("  [" + Time.millis() + "] rts sent #" + rtsSent + ": team " + Vars.player.team() + " units " + all + ", commandable " + commandable + ", selected " + input.selectedUnits.size + ", to " + (int)world.x + "," + (int)world.y + ", client " + Vars.net.client() + ", ping " + (Vars.net.client() ? Vars.netClient.getPing() : -1));
+    }
+    float boltEvery = 20f, lastBolt = -1000f;
     float flickerMean, flickerMax;
     final StringBuilder flickerLumas = new StringBuilder(), flickerSpikes = new StringBuilder();
     final arc.struct.FloatSeq flickerLumaSeq = new arc.struct.FloatSeq();
@@ -675,6 +722,91 @@ public class TestKit extends Mod{
                 case "band" -> bandShot = Boolean.parseBoolean(v);
                 case "beam" -> beam = Boolean.parseBoolean(v);
                 case "laser" -> laser = Boolean.parseBoolean(v);
+                case "host" -> {
+                    // host=PORT: this game is hosted on the LAN (a second test game joins it: join=)
+                    try{
+                        Vars.net.host(Integer.parseInt(v));
+                        line("  hosting on port " + v + ", server " + Vars.net.server());
+                    }catch(Throwable t){
+                        line("  could not host: " + t);
+                    }
+                    if(!rtsHooked){
+                        rtsHooked = true;
+                        // every command the game carries out (InputHandler.commandUnits fires this as it runs)
+                        Events.run(Trigger.unitCommandPosition, () -> {
+                            rtsGot++;
+                            int n = 0, at = 0;
+                            for(var u : mindustry.gen.Groups.unit){
+                                if(u.controller() instanceof mindustry.ai.types.CommandAI ai){
+                                    n++;
+                                    if(ai.targetPos != null) at++;
+                                }
+                            }
+                            line("  [" + Time.millis() + "] got command #" + rtsGot + " (" + (Vars.net.server() ? "server" : Vars.net.client() ? "client" : "local") + "): command AIs " + n + ", with a target " + at);
+                        });
+                    }
+                }
+                case "army" -> {
+                    // army=TYPE@N: N units of that type for the default team, around the camera
+                    String[] a = v.split("@");
+                    var type = Vars.content.unit(a[0]);
+                    int n = a.length > 1 ? Integer.parseInt(a[1]) : 10;
+                    // (army=TYPE@N@TX@TY: at that tile instead)
+                    float ax = a.length > 3 ? Float.parseFloat(a[2]) * Vars.tilesize : camX, ay = a.length > 3 ? Float.parseFloat(a[3]) * Vars.tilesize : camY;
+                    for(int i = 0; i < n && type != null; i++) type.spawn(Vars.state.rules.defaultTeam, ax + (i % 5) * 12f - 24f, ay + (i / 5) * 12f - 12f);
+                    line("  army: " + n + " " + a[0] + " for " + Vars.state.rules.defaultTeam + " at " + (int)(camX / 8) + "," + (int)(camY / 8));
+                }
+                case "join" -> {
+                    // join=IP@PORT: this game joins a hosted one, as the join dialog does
+                    String[] a = v.split("@");
+                    // (the dialog refuses to join with no name: a test profile may have none)
+                    if(Vars.player.name == null || Vars.player.name.trim().isEmpty()) Vars.player.name = "tester";
+                    Vars.ui.join.connect(a[0], Integer.parseInt(a[1]));
+                    line("  joining " + v);
+                }
+                case "rts" -> {
+                    // rts=TICKS@COUNT: every TICKS ticks, all of our team's units that can be commanded are selected and
+                    // sent to a point (two points by turns) the way a right click in command mode does (commandTap)
+                    String[] a = v.split("@");
+                    rtsEvery = Float.parseFloat(a[0]);
+                    rtsLeft = a.length > 1 ? Integer.parseInt(a[1]) : 20;
+                    rtsLast = Time.time;
+                    if(!rtsDriven){
+                        rtsDriven = true;
+                        Events.run(Trigger.update, this::rtsStep);
+                    }
+                }
+                case "burn" -> {
+                    // burn=N: N tiles around the middle of the view kept burning (Fires.create again now and then)
+                    burn = Integer.parseInt(v);
+                    Vars.state.rules.fire = true;
+                }
+                case "preset" -> {
+                    // preset=NAME: a preset of the mod (ShaderMod.preset(String)), and what it left each setting at
+                    try{
+                        Class<?> c = Class.forName("mshaders.ShaderMod", true, Vars.mods.mainLoader());
+                        var m = c.getDeclaredMethod("preset", String.class);
+                        m.setAccessible(true);
+                        m.invoke(null, v);
+                        var all = c.getDeclaredMethod("allKeys");
+                        all.setAccessible(true);
+                        StringBuilder on = new StringBuilder(), off = new StringBuilder();
+                        for(Object pk : (Iterable<?>)all.invoke(null)){
+                            String key = (String)pk;
+                            Object val = Core.settings.has(key) ? Core.settings.get(key, null) : Core.settings.getDefault(key);
+                            if(val instanceof Boolean bo) (bo ? on : off).append(key.replace("mshaders-", "")).append(' ');
+                        }
+                        line("  preset " + v + ": on " + on);
+                        line("  preset " + v + ": off " + off);
+                    }catch(Throwable t){
+                        line("  preset " + v + " failed: " + t);
+                    }
+                }
+                case "bolts" -> {
+                    String[] a = v.split("@");
+                    bolts = Integer.parseInt(a[0]);
+                    boltEvery = a.length > 1 ? Float.parseFloat(a[1]) : 20f;
+                }
                 case "flamespin" -> flameSpin = Float.parseFloat(v);
                 case "fire" -> {
                     // fire=N[@ANGLE]: ammo N (-2 = whatever liquid it holds now), aimed at that angle (else where its head points)
@@ -2545,6 +2677,19 @@ public class TestKit extends Mod{
         for(int i = 0; i < many; i++){
             float fx = Mathf.randomSeed(i * 2 + 1, -1f, 1f) * Core.camera.width * 0.45f, fy = Mathf.randomSeed(i * 2 + 2, -1f, 1f) * Core.camera.height * 0.45f;
             Drawf.light(camX + fx, camY + fy, 14f, Color.valueOf("ffd37f"), 0.5f);
+        }
+        if(burn > 0 && !Vars.state.isPaused() && Time.time - lastBurn >= 30f){
+            lastBurn = Time.time;
+            int cx = (int)(camX / Vars.tilesize), cy = (int)(camY / Vars.tilesize);
+            for(int i = 0; i < burn; i++){
+                int dx = (i % 5) - 2 + (i / 5) * 3 - 3, dy = (i / 5) - 1;
+                mindustry.entities.Fires.create(Vars.world.tile(cx + dx, cy + dy));
+            }
+        }
+        if(bolts > 0 && !Vars.state.isPaused() && Time.time - lastBolt >= boltEvery){
+            // bolts=N@TICKS: N lightning bolts every TICKS ticks from left of the middle of the view, to the right (as an arc turret)
+            lastBolt = Time.time;
+            for(int i = 0; i < bolts; i++) mindustry.entities.Lightning.create(Vars.player.team(), mindustry.graphics.Pal.lancerLaser, 0f, camX - 60f, camY - 10f + i * 14f, Mathf.range(15f), 22);
         }
         if(laser){
             // laser=true: the continuous laser of the vela (green, with the orange light the game gives such lasers), held in place from left of the middle of the view

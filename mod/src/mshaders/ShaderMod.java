@@ -2,6 +2,7 @@ package mshaders;
 
 import arc.*;
 import arc.math.*;
+import arc.struct.*;
 import arc.util.*;
 import mindustry.*;
 import mindustry.gen.*;
@@ -29,12 +30,13 @@ public class ShaderMod extends Mod{
     cutawayStyle = "mshaders-cutaway", cutawaySize = "mshaders-cutaway-size",
     statusesOn = "mshaders-statuses", statusesStrength = "mshaders-statuses-strength",
     pulsesOn = "mshaders-pulses", pulsesWave = "mshaders-pulses-wave", pulsesHaze = "mshaders-pulses-haze",
+    lightningMode = "mshaders-lightning", lightningFlash = "mshaders-lightning-flash", burnMode = "mshaders-burning",
     blastsOn = "mshaders-blasts", blastsShock = "mshaders-blasts-shock", blastsFlash = "mshaders-blasts-flash", blastsScorch = "mshaders-blasts-scorch", blastsScorchTime = "mshaders-blasts-scorch-time", blastsDust = "mshaders-blasts-dust", sunAngle = "mshaders-sun-angle",
     lightsOn = "mshaders-lights", lightsStrength = "mshaders-lights-strength", darkDepth = "mshaders-dark-depth", lightsColor = "mshaders-lights-color", lightsMoving = "mshaders-lights-moving", lightsMax = "mshaders-lights-max", lightsDetail = "mshaders-lights-detail", lightsAir = "mshaders-lights-air", lightsShots = "mshaders-lights-shots", shotShadows = "mshaders-shot-shadows", lightsGround = "mshaders-lights-ground", lightsUnits = "mshaders-lights-units", lightsUnitsDepth = "mshaders-lights-units-depth",
     // found, not listed: the slider appears once a thorium reactor has blown up in view (LightTap.reactorBoost)
     reactorFun = "mshaders-reactor-fun", reactorFound = "mshaders-reactor-found",
     glintOn = "mshaders-glint", glintStrength = "mshaders-glint-strength", glintBand = "mshaders-glint-band",
-    normalsOn = "mshaders-normals", normalsStrength = "mshaders-normals-strength", normalsMetal = "mshaders-normals-metal", normalsHeight = "mshaders-normals-height", normalsOwnLight = "mshaders-normals-own-light", boostersOn = "mshaders-boosters", boostersTint = "mshaders-boosters-tint", boostersBreath = "mshaders-boosters-breath", boostersFlicker = "mshaders-boosters-flicker", devWatch = "mshaders-dev-watch", devButton = "mshaders-dev-button", devGlossTable = "mshaders-dev-gloss-table", devClock = "mshaders-dev-clock", devSquares = "mshaders-light-squares",
+    normalsOn = "mshaders-normals", normalsStrength = "mshaders-normals-strength", normalsMetal = "mshaders-normals-metal", normalsHeight = "mshaders-normals-height", normalsOwnLight = "mshaders-normals-own-light", boostersOn = "mshaders-boosters", boostersTint = "mshaders-boosters-tint", boostersBreath = "mshaders-boosters-breath", boostersFlicker = "mshaders-boosters-flicker", devWatch = "mshaders-dev-watch", devButton = "mshaders-dev-button", devGlossTable = "mshaders-dev-gloss-table", devClock = "mshaders-dev-clock", devRts = "mshaders-dev-rts", devSquares = "mshaders-light-squares",
     motionOn = "mshaders-motion", motionFast = "mshaders-motion-fast", motionStrength = "mshaders-motion-strength",
     glassOn = "mshaders-glass", glassStrength = "mshaders-glass-strength",
     normalsOwnBlock = "mshaders-normals-own-block", lightFromUnits = "mshaders-light-from-units", lightFromCores = "mshaders-light-from-cores",
@@ -88,12 +90,14 @@ public class ShaderMod extends Mod{
             shadowOn, true, shadowLength, 15, shadowStrength, 70, shadowCycle, 4, shadowQuality, 80, shadowAo, 100, sunAngle, 45,
             lightsOn, true, lightsStrength, 100, darkDepth, 50, lightsColor, 100, lightsMoving, 100, lightsMax, 64, lightsDetail, 100, lightsAir, 100, lightsShots, 100, shotShadows, true, lightsGround, 100, lightsUnits, true, lightsUnitsDepth, 65,
             glintOn, true, glintStrength, 100, glintBand, 100,
-            normalsOn, true, normalsStrength, 100, normalsMetal, 100, normalsHeight, true, normalsOwnLight, false, normalsOwnBlock, false, lightFromUnits, true, lightFromCores, true, boostersOn, true, boostersTint, true, boostersBreath, 100, boostersFlicker, 100, devWatch, false, devButton, false, devGlossTable, false, devClock, false, devSquares, true,
+            normalsOn, true, normalsStrength, 100, normalsMetal, 100, normalsHeight, true, normalsOwnLight, false, normalsOwnBlock, false, lightFromUnits, true, lightFromCores, true, boostersOn, true, boostersTint, true, boostersBreath, 100, boostersFlicker, 100, devWatch, false, devButton, false, devGlossTable, false, devClock, false, devRts, false, devSquares, true,
             shieldsOn, true, shieldsBubble, 100, shieldsRipple, 100, shieldsLight, 100, shieldsHex, 100, shieldsRefract, 100, shieldsTurns, true, shieldsSheen, 100, shieldsCrack, 100,
             pulsesOn, true, pulsesWave, 100, pulsesHaze, 100,
             statusesOn, true, statusesStrength, 100,
             cutawayStyle, 1, cutawaySize, 100, orePeekOn, true, weatherOn, true, weatherStrength, 100, weatherRain, 100, weatherSnow, 100, weatherSand, 100, weatherSpore, 100, weatherSnowPile, 100, weatherSandPile, 100, weatherSporePile, 100, weatherFog, 100, wetOn, true, cloudsOn, false, cloudsStrength, 100, heatOn, true, heatStrength, 100, beamsOn, true, hitHeatOn, true, hitHeatStrength, 100, artOn, true, tracksOn, true, tracksStrength, 100, wakesOn, true, wakesStrength, 100, dayCampaign, true, dayOwn, false, dayMinutes, 12, dayTint, 100, smokeShadowsOn, true, smokeShadowsStrength, 100,
             powerOn, true, powerStrength, 100, factoriesOn, true,
+            lightningMode, 1, lightningFlash, 100, burnMode, 1,
+            fireOn, true, menuWorldOn, true, menuOwnSectors, true,
             blastsOn, true, blastsShock, 100, blastsFlash, 100, blastsScorch, 100, blastsScorchTime, 5, blastsDust, 100,
             motionOn, false, motionFast, true, motionStrength, 100,
             glassOn, true, glassStrength, 100,
@@ -150,6 +154,8 @@ public class ShaderMod extends Mod{
         try{
             Log.info("[mshaders] explosion effects with a shock wave: @", Blasts.install());
             Log.info("[mshaders] smoke effects with a shadow: @", SmokeShadows.install());
+            Log.info("[mshaders] lightning drawn by the mod: @", Sparks.install());
+            Log.info("[mshaders] fire effects drawn by the mod: @", Burns.install());
         }catch(Throwable t){
             Log.err("[mshaders] explosions stay as the game draws them", t);
         }
@@ -164,6 +170,13 @@ public class ShaderMod extends Mod{
             // the normal-map shading and the glint cost the most there; the mirror images cost on water maps.
             f.section("presets");
             // five steps, as other games have them ("low / medium / high / ultra / maximum")
+            // and three by use (the maker: "potato / mobile / vanilla+")
+            for(String name : new String[]{"potato", "mobile", "vanilla"}){
+                f.button("mshaders-preset-" + name, () -> {
+                    preset(name);
+                    f.rebuild();
+                });
+            }
             for(int level = 0; level < 5; level++){
                 int l = level;
                 f.button("mshaders-preset-" + l, () -> {
@@ -313,6 +326,12 @@ public class ShaderMod extends Mod{
             f.slider(blastsScorch, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
             f.slider(blastsScorchTime, 5, 1, 60, 1, i -> Core.bundle.format("mshaders.seconds", i));
 
+            // particles: each kind as the game draws it, the game's with ours over it, or ours alone
+            f.section("particles");
+            f.slider(lightningMode, 1, 0, 2, 1, i -> Core.bundle.get(i == 0 ? "mshaders.particles.original" : i == 1 ? "mshaders.particles.hybrid" : "mshaders.particles.own"));
+            f.slider(lightningFlash, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
+            f.slider(burnMode, 1, 0, 2, 1, i -> Core.bundle.get(i == 0 ? "mshaders.particles.original" : i == 1 ? "mshaders.particles.hybrid" : "mshaders.particles.own"));
+
             // motion blur: off as it comes (many players turn it off first thing); "fast motion only" under it, on
             f.section("motion");
             f.check(motionOn, false);
@@ -336,6 +355,7 @@ public class ShaderMod extends Mod{
         try{
             Vars.ui.settings.dev.checkPref(devWatch, false);
             Vars.ui.settings.dev.checkPref(devButton, false);
+            Vars.ui.settings.dev.checkPref(devRts, false);
             Vars.ui.settings.dev.checkPref(devGlossTable, false);
             Vars.ui.settings.dev.checkPref(devClock, false);
             Vars.ui.settings.dev.checkPref(devSquares, true);
@@ -364,6 +384,14 @@ public class ShaderMod extends Mod{
         try{
             Events.run(mindustry.game.EventType.Trigger.preDraw, Clock::frame);
             Events.run(mindustry.game.EventType.Trigger.update, OwnLights::apply);
+            RtsProbe.install();
+            // the RTS check's line, at the top of the screen
+            Vars.ui.hudGroup.fill(t -> {
+                t.touchable = arc.scene.event.Touchable.disabled;
+                t.top();
+                t.table(mindustry.ui.Styles.black6, box -> box.label(() -> RtsProbe.status).style(mindustry.ui.Styles.outlineLabel).fontScale(0.8f)).margin(6f).padTop(60f);
+                t.visible(() -> !RtsProbe.status.isEmpty());
+            });
             Vars.ui.hudGroup.fill(t -> {
                 t.touchable = arc.scene.event.Touchable.disabled;
                 t.table(mindustry.ui.Styles.black6, box -> box.label(() -> Clock.text).style(mindustry.ui.Styles.outlineLabel).fontScale(0.8f).left()).margin(8f);
@@ -436,6 +464,8 @@ public class ShaderMod extends Mod{
     static void preset(int level){
         full();
         var s = Core.settings;
+        // the mod's own sprites with the normal maps (High and up), without them below - each at the next start
+        s.put(artOn, level >= 2);
         if(level == 4){
             s.put(shadowQuality, 100);
             s.put(lightsMax, Scene.maxLights);
@@ -475,12 +505,100 @@ public class ShaderMod extends Mod{
         s.put(lightsMax, 32);
     }
 
-    /** Everything as it comes (every setting of the mod back to its default). */
+    /**
+     * The main switch of every effect (not the options under them: "fast motion only" turned off makes motion blur
+     * smear more once it is back on). The potato preset turns them all off.
+     */
+    static final String[] mainSwitches = {liquidsOn, waterOn, iceOn, floorsOn, reflectOn, shadowOn, lightsOn, glintOn, normalsOn,
+        boostersOn, shieldsOn, pulsesOn, statusesOn, orePeekOn, weatherOn, wetOn, cloudsOn, heatOn, beamsOn, fireOn, menuWorldOn,
+        hitHeatOn, tracksOn, wakesOn, dayCampaign, dayOwn, smokeShadowsOn, powerOn, factoriesOn, blastsOn, motionOn, glassOn, postOn,
+        lightsUnits, shotShadows, lightFromUnits, lightFromCores};
+
+    /**
+     * What the presets set, and so what full() puts back to its default: the main switches, the quality settings, the
+     * particle ways and the colours. Everything else the player tuned by hand (strengths, lengths, weather levels) is
+     * left as it is, and so is artOn - each preset says what it wants of that (it takes a restart).
+     */
+    static final String[] presetKeys = {shadowQuality, shadowAo, shieldsRefract, shieldsHex, lightsDetail, lightsMax, lightningMode,
+        lightningFlash, burnMode, cutawayStyle, dayTint, vignette, saturation, contrast, warmth};
+
+    /** Every setting of the mod (its keys are the String constants here that start with "mshaders-"). */
+    static Seq<String> allKeys(){
+        Seq<String> keys = new Seq<>();
+        for(java.lang.reflect.Field field : ShaderMod.class.getDeclaredFields()){
+            if(field.getType() != String.class || !java.lang.reflect.Modifier.isStatic(field.getModifiers())) continue;
+            try{
+                Object v = field.get(null);
+                if(v instanceof String key && key.startsWith("mshaders-") && !keys.contains(key)) keys.add(key);
+            }catch(Throwable ignored){}
+        }
+        return keys;
+    }
+
+    /**
+     * What the presets set, back to as it comes. (At first only the 27 switches the five step presets touched were put
+     * back, and a setting another preset had changed stayed changed; then every setting, which wiped what the player had
+     * tuned by hand - now the main switches and presetKeys.)
+     */
     static void full(){
-        for(String key : new String[]{glintOn, shadowQuality, smokeShadowsOn, tracksOn, wakesOn, shieldsRefract, normalsOn, reflectOn,
-            lightsUnits, heatOn, liquidsOn, shadowAo, pulsesHaze, lightsOn, weatherOn, wetOn, cloudsOn, beamsOn, hitHeatOn, waterOn, shadowOn, floorsOn,
-            shieldsHex, lightsDetail, lightsMax, dayOwn, glassOn}){
-            Core.settings.remove(key);
+        for(String key : mainSwitches) Core.settings.remove(key);
+        for(String key : presetKeys) Core.settings.remove(key);
+    }
+
+    /**
+     * Three presets by use rather than by step (the maker: "potato / mobile / vanilla+"). Which effects cost what was
+     * worked out from the code and the frame times measured on a phone and a PC (docs/worklog-ko.md).
+     *   potato   every effect off and the quality at its lowest: the game as it is, the mod's own sprites left out too
+     *   mobile   only what costs (next to) nothing a frame: block and unit effects, the particles without their flash;
+     *            off: normal maps, sun shadows, lights, glint, reflections, the water/ice/floor/liquid shaders, tracks,
+     *            weather, the day, motion blur, the colour pass, the menu scene
+     *   vanilla  the game's own look with the mod's block, unit and particle effects: no normal maps, sun shadows,
+     *            glint, reflections, ground relief or tracks, no day and night, the game's own colours; the menu scene on
+     * Turning the normal maps off leaves the mod's own sprites out too (artOn): they are drawn without painted shading,
+     * for the normal maps to light, and look flat without them. That takes effect at the next start.
+     */
+    static void preset(String name){
+        full();
+        var s = Core.settings;
+        switch(name){
+            case "potato" -> {
+                for(String key : mainSwitches) s.put(key, false);
+                s.put(artOn, false);
+                s.put(lightningMode, 0);
+                s.put(burnMode, 0);
+                s.put(cutawayStyle, 0);
+                s.put(dayTint, 0);
+                s.put(shadowQuality, 0);
+                s.put(lightsMax, 16);
+                s.put(lightsDetail, 25);
+            }
+            case "mobile" -> {
+                for(String key : new String[]{liquidsOn, waterOn, iceOn, floorsOn, reflectOn, glintOn, normalsOn, heatOn, boostersOn,
+                    shieldsOn, tracksOn, wakesOn, smokeShadowsOn, blastsOn, motionOn, postOn, shadowOn, lightsOn, lightsUnits, lightFromUnits,
+                    weatherOn, wetOn, cloudsOn, dayCampaign, dayOwn, menuWorldOn}){
+                    s.put(key, false);
+                }
+                s.put(artOn, false);
+                s.put(shieldsRefract, 0);
+                s.put(lightningFlash, 0);
+                s.put(dayTint, 0);
+                s.put(lightsMax, 32);
+                s.put(lightsDetail, 50);
+            }
+            case "vanilla" -> {
+                for(String key : new String[]{normalsOn, glintOn, shadowOn, lightsUnits, reflectOn, floorsOn, tracksOn, smokeShadowsOn,
+                    dayCampaign, dayOwn, cloudsOn, motionOn}){
+                    s.put(key, false);
+                }
+                s.put(artOn, false);
+                s.put(menuWorldOn, true);
+                s.put(dayTint, 0);
+                // the game's own colours
+                s.put(vignette, 0);
+                s.put(saturation, 100);
+                s.put(contrast, 100);
+                s.put(warmth, 0);
+            }
         }
     }
 

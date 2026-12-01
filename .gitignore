@@ -1,5 +1,6 @@
 # test profile of the game (settings, saves, logs) used by tools/run-test.ps1
 /profile/
+/profile2/
 # build output: the jars go on the Releases page instead
 /build/
 # test screenshots (hundreds of MB); the few used by the README are in docs/images
