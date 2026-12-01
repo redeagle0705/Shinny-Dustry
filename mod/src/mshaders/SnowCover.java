@@ -219,6 +219,7 @@ public class SnowCover{
         Blending.disabled.apply();
         meltB.begin();
         Draw.blit(meltA.getTexture(), fade);
+        heatStamps();
         // and stamp this frame's beams into it, in world units (the map's tiles: n covers n * 8 - 4 .. n * 8 + 4)
         if(stamps.size > 0){
             before.set(Draw.proj());
@@ -245,6 +246,57 @@ public class SnowCover{
         meltMap = meltA.getTexture();
     }
 
+
+    private static long lastHeat = -100;
+    private static final Rect heatView = new Rect();
+
+    /**
+     * What is hot on the ground melts the snow around it, as beams do (the maker: "the snow didn't melt where fire or
+     * slag lay on the ground"): fires (World.tiles.getFire), hot puddles (spilt slag: Puddles.get, a liquid of
+     * temperature above one half) and hot floors (molten slag, magma rock, hot rock: a hot liquid to drop or the heat
+     * attribute). Looked for over the tiles in view and a margin, every few frames - a stamp is laid in full at once and
+     * fades over some 20 seconds, so it stays clear while the heat lasts and the snow creeps back after.
+     */
+    private static void heatStamps(){
+        long frame = Core.graphics.getFrameId();
+        if(frame - lastHeat < 6) return;
+        lastHeat = frame;
+        Rect v = Core.camera.bounds(heatView).grow(16f * Vars.tilesize);
+        int x0 = Math.max(0, (int)(v.x / Vars.tilesize)), y0 = Math.max(0, (int)(v.y / Vars.tilesize));
+        int x1 = Math.min(Vars.world.width() - 1, (int)((v.x + v.width) / Vars.tilesize)), y1 = Math.min(Vars.world.height() - 1, (int)((v.y + v.height) / Vars.tilesize));
+        for(int ty = y0; ty <= y1; ty++){
+            for(int tx = x0; tx <= x1; tx++){
+                if(stamps.size >= 4 * 600) return;
+                var tile = Vars.world.tile(tx, ty);
+                if(tile == null) continue;
+                float wx = tile.worldx(), wy = tile.worldy();
+                if(mindustry.entities.Fires.has(tx, ty)){
+                    stamp(wx, wy, 13f, 1f);
+                    continue;
+                }
+                var puddle = mindustry.entities.Puddles.get(tile);
+                if(puddle != null && puddle.liquid != null && puddle.liquid.temperature > 0.5f){
+                    stamp(wx, wy, 7f + Math.min(puddle.amount, 40f) * 0.15f, 1f);
+                    continue;
+                }
+                var floor = tile.floor();
+                // (through stamp(), as the beams: a block standing there loses its snow too)
+                if(hotFloor(floor)) stamp(wx, wy, 9f, 1f);
+            }
+        }
+    }
+
+    private static final IntIntMap hotFloors = new IntIntMap();
+
+    /** Molten slag, magma rock, hot rock and the like (looked at once per kind). */
+    private static boolean hotFloor(mindustry.world.blocks.environment.Floor floor){
+        int known = hotFloors.get(floor.id, 0);
+        if(known == 0){
+            boolean hot = (floor.liquidDrop != null && floor.liquidDrop.temperature > 0.5f) || floor.attributes.get(mindustry.world.meta.Attribute.heat) > 0f;
+            hotFloors.put(floor.id, known = hot ? 1 : 2);
+        }
+        return known == 1;
+    }
 
     /** Whether snow or spores lie on the blocks (as of the last frame): their cover is laid over the blocks then. */
     static boolean covering(){

@@ -802,6 +802,14 @@ public class TestKit extends Mod{
                         line("  preset " + v + " failed: " + t);
                     }
                 }
+                case "puddle" -> {
+                    // puddle=LIQUID@AMOUNT@DX@DY: a puddle of that liquid that many tiles from the camera
+                    String[] a = v.split("@");
+                    var liquid = Vars.content.liquid(a[0]);
+                    var tile = Vars.world.tileWorld(camX + Float.parseFloat(a[2]) * Vars.tilesize, camY + Float.parseFloat(a[3]) * Vars.tilesize);
+                    if(liquid != null && tile != null) mindustry.entities.Puddles.deposit(tile, liquid, Float.parseFloat(a[1]));
+                    line("  puddle " + v + (liquid == null || tile == null ? " (not made)" : ""));
+                }
                 case "bolts" -> {
                     String[] a = v.split("@");
                     bolts = Integer.parseInt(a[0]);
