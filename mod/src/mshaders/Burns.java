@@ -118,7 +118,7 @@ public class Burns{
             // it takes a moment to catch, and dies down at the end
             float k = Mathf.clamp(age / 20f) * (1f - Mathf.curve(life, 0.75f, 1f));
             if(k <= 0.01f) continue;
-            float seed = (fire.id % 997) * 1.7f, flick = 0.8f + 0.2f * wave(t, seed);
+            float seed = (fire.id % 997) * 1.7f, flick = 0.8f + 0.2f * FurnaceFire.calm() * wave(t, seed);   // (steady zoomed out: as the furnaces, so the shadows round it keep still)
             float x = fire.x + Mathf.randomSeedRange((int)fire.y, 2f), y = fire.y + Mathf.randomSeedRange((int)fire.x, 2f);
 
             // the ground glows under it, flickering

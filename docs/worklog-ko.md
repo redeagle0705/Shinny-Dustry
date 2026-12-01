@@ -2203,3 +2203,4 @@ powershell -ExecutionPolicy Bypass -File tools\run-test.ps1 -Mods mshaders
 - 고침: 출렁임 정도를 줌에 따라 줄임(FurnaceFire.calm): 타일당 화면 24픽셀 이상이면 그대로, 14픽셀 이하면 멈춤(불빛·불꽃 크기 고정, 게임 쪽 absin 출렁임도). 시험 키 mshaders-test-flickerfar=true(옛 방식).
 - 확인(screenshots\zoomsparkle\t10, zoom=1): 옛 방식은 프레임마다 불꽃 크기가 바뀌고, 지금은 고정. 실제 큰 기지에서 그림자 반짝임은 못 봄.
 - 지나가며 본 것(안 고침): 모양 블록(터렛 등)의 외곽선 그림자 줄무늬가 줌아웃에서 픽셀보다 가늘어 화면을 움직이면 일렁일 수 있음(t6).
+- 같은 날: 바닥 불(Burns)의 빛·바닥 빛 출렁임도 같은 calm()으로 줌아웃에서 멈춤. 시험 t11(burn=6, zoom 1/4) 오류 없음.
