@@ -530,8 +530,15 @@ public class LightTap extends LightRenderer{
             radius *= Mathf.sqrt(moving);
             opacity = Math.min(opacity * moving, 1f);
         }
-        record(x, y, radius, color, opacity, capture ? heightOf(x, y) : 0f, moves ? shot : base);
+        record(x, y, radius, color, opacity, capture ? Math.max(heightOf(x, y), lampAt(x, y)) : 0f, moves ? shot : base);
         if(gameLighting() && !takeover) super.add(x, y, radius, color, opacity);
+    }
+
+    /** How high the lamp whose light this is hangs (LampHeights): 0 when no lamp stands right there. */
+    private static float lampAt(float x, float y){
+        if(Vars.world == null) return 0f;
+        mindustry.gen.Building b = Vars.world.buildWorld(x, y);
+        return b != null && b.x == x && b.y == y ? LampHeights.of(b) : 0f;
     }
 
     /**

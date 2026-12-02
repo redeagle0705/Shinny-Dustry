@@ -838,6 +838,16 @@ public class TestKit extends Mod{
                 case "many" -> many = Integer.parseInt(v);
                 case "basemany" -> baseMany = Integer.parseInt(v);
                 case "illuminator" -> placeIlluminator();
+                case "lampconfig" -> {
+                    // lampconfig=true: open the config of the illuminator (illuminator=true), as a tap on it does
+                    if(lampPos != null){
+                        var b = Vars.world.build((int)(lampPos[0] / Vars.tilesize), (int)(lampPos[1] / Vars.tilesize));
+                        if(b != null){
+                            Vars.control.input.config.showConfig(b);
+                            line("  config of " + b.block.name + " shown: " + Vars.control.input.config.isShown());
+                        }
+                    }
+                }
                 case "lampcolor" -> {
                     // colour of that illuminator, RRGGBB (the same setting a player changes by tapping the lamp)
                     var lampBuild = lampPos == null ? null : Vars.world.build((int)(lampPos[0] / Vars.tilesize), (int)(lampPos[1] / Vars.tilesize));
