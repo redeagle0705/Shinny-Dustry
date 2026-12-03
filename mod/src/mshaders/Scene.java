@@ -1188,7 +1188,7 @@ public class Scene{
         }
         if(report){
             // only while the test kit is running: lets it write into its report what really happened this frame
-            System.setProperty("mshaders.status", "mask " + (mask != null) + ", lights recorded " + (tap == null ? -1 : tap.data.size / LightTap.stride)
+            System.setProperty("mshaders.status", "mask " + (mask != null) + ", lights recorded " + (tap == null ? -1 : tap.data.size / LightTap.stride) + (tap == null ? "" : ", unit lights grouped " + tap.mergedFrom + " into " + tap.mergedInto + " (base lights in view " + tap.mergeSeen + ", of units " + tap.mergeUnitsSeen + ", room " + tap.mergeRoom + ")")
                 + ", unit shapes " + unitShades.drawn() + ", units shaded by map " + unitsShaded + ", ground lights " + (tap == null ? -1 : tap.ground.size / LightTap.groundStride) + ", glow field " + glowField.ready() + " (last made in " + glowField.lastMillis + " ms)"
                 + ", lights drawn " + (lit ? lightCount : 0) + " (squares " + squaresDrawn + ", most " + squareMost + ", split " + squaresSplit + ", full " + squaresFull + ")" + ", light pass " + lightReady + ", game lighting drawn here " + gameLit + ", glint " + glintReady + ", reflection image " + (reflection() != null) + ", motion " + (wantMotion ? motion.drawn() + " stroke(s) last frame" : "off"));
         }
@@ -2014,9 +2014,14 @@ public class Scene{
             cutThis = c;
             cutThis.clear();
         }
+        float cx = Core.camera.position.x, cy = Core.camera.position.y, hw = Core.camera.width / 2f, hh = Core.camera.height / 2f;
+        // more lights of the base and units in view than places for them: the units packed together as one light each
+        {
+            int limit = frameLights();
+            tap.mergeUnits(onePool ? limit : limit - limit / 8, cx, cy, hw, hh);
+        }
         float[] d = tap.data.items;
         int n = tap.data.size / LightTap.stride;
-        float cx = Core.camera.position.x, cy = Core.camera.position.y, hw = Core.camera.width / 2f, hh = Core.camera.height / 2f;
         if(scores.length < n || order.length < n){
             scores = new float[n * 2];
             chosen = new boolean[n * 2];

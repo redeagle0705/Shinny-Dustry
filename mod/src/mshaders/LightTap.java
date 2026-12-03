@@ -138,6 +138,148 @@ public class LightTap extends LightRenderer{
     /** The same places, each with the radius of the unit there. */
     private final IntFloatMap unitRadii = new IntFloatMap();
     private long unitsFrame = -1;
+    /** The same places, each with the id of the unit there (for the groups of mergeUnits). */
+    private final IntIntMap unitIds = new IntIntMap();
+
+    /**
+     * Units packed together, their lights as one (asked for by the maker: "when units are bunched up, see them as a
+     * group and have fewer lights"). Only while the base's lights in view are more than it has places for (Scene
+     * pickLights): then each unit's own glow is put together with those of the units of the same team colour and
+     * the same height (on the ground / up) in the same square of the map, MERGE_CELL world units wide - one light at
+     * their middle (weighted by strength), wider and stronger the more units it holds. Out of the limit the lights
+     * that got no place were painted as plain glows that no block stops; a group takes one place and is stopped by
+     * blocks like any other light. The units in a group are not in the way of its light (Scene: the light sits on a
+     * "unit" as wide as the group).
+     * A unit keeps its square until it is clearly out of it (MERGE_KEEP of the square's width past its side): a unit
+     * on the border would else go from one group to the next and back, and both lights jump. Starts above the limit,
+     * stops only well below it (MERGE_OFF), so a count at the limit does not switch it every frame.
+     * (test keys: mshaders-test-mergeall - always; mshaders-test-nomerge - never; mshaders-test-mergecell - square size)
+     */
+    static final float MERGE_CELL = 32f, MERGE_KEEP = 0.35f, MERGE_OFF = 0.8f;
+    /** Which square each unit was put in last, by unit id: (x of the square) << 16 | (y of the square), each in 16 bits. */
+    private final IntIntMap unitCell = new IntIntMap();
+    private final LongMap<float[]> groups = new LongMap<>();
+    private final FloatSeq mergedData = new FloatSeq();
+    private boolean merging;
+    private long mergedFrame = -1;
+    private int mergedSize = -1;
+    /** This frame: how many unit lights were put into groups, and how many group lights they became (for the test kit). */
+    public int mergedFrom, mergedInto, mergeSeen, mergeUnitsSeen, mergeRoom;
+
+    /** Puts the lights of units packed together into one light each (see unitCell). @param room the places the base has */
+    public void mergeUnits(int room, float cx, float cy, float hw, float hh){
+        long frame = Core.graphics.getFrameId();
+        if(frame == mergedFrame && data.size == mergedSize) return;
+        if(frame != mergedFrame) mergedFrom = mergedInto = 0;
+        mergedFrame = frame;
+        findUnits();
+        float[] d = data.items;
+        int n = data.size / stride, inView = 0, units = 0;
+        for(int i = 0; i < n; i++){
+            int o = i * stride;
+            if(d[o + 8] != base || !seen(d, o, cx, cy, hw, hh)) continue;
+            inView++;
+            if(unitIds.containsKey(place(d[o], d[o + 1]))) units++;
+        }
+        boolean all = Core.settings.getBool("mshaders-test-mergeall", false);
+        mergeSeen = inView;
+        mergeUnitsSeen = units;
+        mergeRoom = room;
+        merging = !Core.settings.getBool("mshaders-test-nomerge", false) && (all || (merging ? inView >= room * MERGE_OFF : inView > room));
+        if(!merging || units < 2){
+            mergedSize = data.size;
+            return;
+        }
+        float cell = Math.max(Core.settings.getInt("mshaders-test-mergecell", (int)MERGE_CELL), 4);
+        // (now and then: the squares of units no longer about)
+        if(unitCell.size > units * 4 + 256) unitCell.clear();
+        groups.clear();
+        for(int i = 0; i < n; i++){
+            int o = i * stride;
+            if(d[o + 8] != base || !seen(d, o, cx, cy, hw, hh)) continue;
+            int p = place(d[o], d[o + 1]);
+            if(!unitIds.containsKey(p)) continue;
+            long key = groupKey(d, o, unitIds.get(p, 0), cell);
+            float[] g = groups.get(key);
+            if(g == null) groups.put(key, g = new float[15]);
+            float w = Math.max(d[o + 2] * d[o + 6], 0.0001f), r = d[o + 2];
+            // count, sum of weight, weighted x and y, largest radius, sum of opacity, weighted r g b, highest, box (10..13), widest unit
+            if(g[0] == 0f){
+                g[10] = g[12] = d[o];
+                g[11] = g[13] = d[o + 1];
+            }
+            g[0]++;
+            g[1] += w;
+            g[2] += w * d[o];
+            g[3] += w * d[o + 1];
+            g[4] = Math.max(g[4], r);
+            g[5] += d[o + 6];
+            g[6] += w * d[o + 3];
+            g[7] += w * d[o + 4];
+            g[8] += w * d[o + 5];
+            g[9] = Math.max(g[9], d[o + 7]);
+            g[14] = Math.max(g[14], unitRadii.get(p, 0f));
+            g[10] = Math.min(g[10], d[o]);
+            g[11] = Math.min(g[11], d[o + 1]);
+            g[12] = Math.max(g[12], d[o]);
+            g[13] = Math.max(g[13], d[o + 1]);
+        }
+        mergedData.clear();
+        for(int i = 0; i < n; i++){
+            int o = i * stride;
+            if(d[o + 8] == base && seen(d, o, cx, cy, hw, hh)){
+                int p = place(d[o], d[o + 1]);
+                if(unitIds.containsKey(p)){
+                    float[] g = groups.get(groupKey(d, o, unitIds.get(p, 0), cell));
+                    if(g != null && g[0] >= 2f) continue;
+                }
+            }
+            mergedData.addAll(d, o, stride);
+        }
+        for(LongMap.Entry<float[]> e : groups){
+            float[] g = e.value;
+            if(g[0] < 2f) continue;
+            float k = g[0], x = g[2] / g[1], y = g[3] / g[1];
+            float height = g[9], widest = g[14];
+            mergedData.add(x, y, g[4] * (float)Math.pow(k, 0.25));
+            mergedData.add(g[6] / g[1], g[7] / g[1], g[8] / g[1], Math.min(g[5] / k * (float)Math.sqrt(k), 1f));
+            mergedData.add(height, base);
+            // the units of the group are not in the way of its light: it sits on a "unit" as wide as the group
+            float spread = (float)Math.sqrt(Math.max(g[12] - x, x - g[10]) * Math.max(g[12] - x, x - g[10]) + Math.max(g[13] - y, y - g[11]) * Math.max(g[13] - y, y - g[11]));
+            unitRadii.put(place(x, y), Math.min(spread + widest, 80f));
+            mergedFrom += (int)k;
+            mergedInto++;
+        }
+        data.clear();
+        data.addAll(mergedData);
+        mergedSize = data.size;
+    }
+
+    private static boolean seen(float[] d, int o, float cx, float cy, float hw, float hh){
+        float reach = d[o + 2] * 2.8f;
+        return Math.abs(d[o] - cx) < hw + reach && Math.abs(d[o + 1] - cy) < hh + reach;
+    }
+
+    /** The group of a unit's light: its square (kept from before while the unit is near it), its colour, up or not. */
+    private long groupKey(float[] d, int o, int id, float cell){
+        float x = d[o], y = d[o + 1];
+        int gx = (int)Math.floor(x / cell), gy = (int)Math.floor(y / cell);
+        int was = unitCell.get(id, Integer.MIN_VALUE);
+        if(was != Integer.MIN_VALUE){
+            int px = (short)(was >> 16), py = (short)was;
+            float m = cell * MERGE_KEEP;
+            if(x > px * cell - m && x < (px + 1) * cell + m && y > py * cell - m && y < (py + 1) * cell + m){
+                gx = px;
+                gy = py;
+            }
+        }
+        unitCell.put(id, (gx & 0xffff) << 16 | (gy & 0xffff));
+        float top = Math.max(d[o + 3], Math.max(d[o + 4], Math.max(d[o + 5], 0.001f)));
+        int colour = Math.round(d[o + 3] / top * 4f) * 25 + Math.round(d[o + 4] / top * 4f) * 5 + Math.round(d[o + 5] / top * 4f);
+        // (the height in steps of a quarter of a full flight: a unit landing and one up high stay apart)
+        int up = Math.min((int)(d[o + 7] / (Scene.airLevel / 4f)), 15);
+        return ((long)((gx & 0xffff) << 16 | (gy & 0xffff)) << 32) | ((long)colour << 4) | up;
+    }
 
     private static int place(float x, float y){
         return Float.floatToIntBits(x) * 31 + Float.floatToIntBits(y);
@@ -149,9 +291,11 @@ public class LightTap extends LightRenderer{
         unitsFrame = frame;
         unitsAt.clear();
         unitRadii.clear();
+        unitIds.clear();
         for(Unit unit : Groups.unit){
             unitsAt.put(place(unit.x, unit.y), upOf(unit));
             unitRadii.put(place(unit.x, unit.y), unit.hitSize * 0.5f);
+            unitIds.put(place(unit.x, unit.y), unit.id);
         }
     }
 
