@@ -756,6 +756,12 @@ public class TestKit extends Mod{
                     for(int i = 0; i < n && type != null; i++) type.spawn(Vars.state.rules.defaultTeam, ax + (i % 5) * 12f - 24f, ay + (i / 5) * 12f - 12f);
                     line("  army: " + n + " " + a[0] + " for " + Vars.state.rules.defaultTeam + " at " + (int)(camX / 8) + "," + (int)(camY / 8));
                 }
+                case "unitcap" -> {
+                    // unitcap=N: the team unit limit (per type) set to N, not counting cores (big armies: type.spawn checks no limit, but units over it are removed)
+                    Vars.state.rules.unitCapVariable = false;
+                    Vars.state.rules.unitCap = Integer.parseInt(v);
+                    line("  unit cap " + v);
+                }
                 case "join" -> {
                     // join=IP@PORT: this game joins a hosted one, as the join dialog does
                     String[] a = v.split("@");
