@@ -66,9 +66,9 @@ uniform float u_flash;         // strength of the flashes of explosions, 0 = non
 uniform vec4 u_shots[16];      // big shots of late (ShotFx.java): x, y of the muzzle in world units, age in ticks, how far the front runs (0 = not in use)
 uniform vec4 u_shotDirs[16];   // their direction (cos, sin), how big (0 .. 1), how long the front lives in ticks
 uniform float u_shotWave;      // strength of the bend at the front of a shot, 0 = none
-uniform vec4 u_charges[8];     // shots being charged in view: x, y, charge (0 .. 1), reach in world units (0 = not in use)
+uniform vec4 u_charges[16];     // shots being charged in view: x, y, charge (0 .. 1), reach in world units (0 = not in use)
 uniform float u_chargeWarp;    // strength of the pull round a charge, 0 = none
-uniform vec4 u_chargeHoles[8]; // the same charges as black holes (corvus): radius of the dark heart in world units (0 = not one), colour
+uniform vec4 u_chargeHoles[16]; // the same charges as black holes (corvus): radius of the dark heart in world units (0 = not one), colour
 uniform float u_spare;         // 0 = every colour gets the saturation and contrast above, 1 = colours that are vivid already are spared (set on Erekir only)
 uniform float u_cloud;         // how much the clouds seen from high up show (Clouds.java): 0 at a working zoom, up to 1 zoomed all the way out
 uniform float u_cloudCover;    // how much of the sky they cover, 0 .. 1 (more in rain or snow)
@@ -180,7 +180,8 @@ vec2 shotWarp(vec2 uv, vec2 world){
         vec2 to = world - b.xy;
         float d = length(to);
         float ahead = dot(to / max(d, 0.001), dr.xy);
-        float arc = smoothstep(0.30, 0.85, ahead);
+        // (no direction: a black hole letting go - a ring all round)
+        float arc = dot(dr.xy, dr.xy) < 0.25 ? 1.0 : smoothstep(0.30, 0.85, ahead);
         if(arc <= 0.0) continue;
         float r = 3.0 + b.w * (1.0 - (1.0 - k) * (1.0 - k) * (1.0 - k));
         float width = 1.5 + b.w * 0.08;
@@ -199,7 +200,7 @@ vec2 chargePull(vec2 uv, vec2 world, out float dark, out vec3 ring){
     vec2 push = vec2(0.0);
     dark = 0.0;
     ring = vec3(0.0);
-    for(int i = 0; i < 8; i++){
+    for(int i = 0; i < 16; i++){
         vec4 c = u_charges[i];
         if(c.w < 0.5) continue;
         vec2 to = world - c.xy;

@@ -757,7 +757,7 @@ public class TestKit extends Mod{
                     line("  army: " + n + " " + a[0] + " for " + Vars.state.rules.defaultTeam + " at " + (int)(camX / 8) + "," + (int)(camY / 8));
                 }
                 case "shotfx", "chargefx" -> {
-                    // shotfx=DIR@BIG@K: a big shot (ShotFx) held at the first test lamp, firing towards DIR degrees, BIG 0..1, the share K of its life gone
+                    // shotfx=DIR@BIG@K[@ring]: a big shot (ShotFx) held at the first test lamp, firing towards DIR degrees, BIG 0..1, the share K of its life gone; "ring": a black hole letting go
                     // chargefx=DIR@C@REACH[@HOLE]: a charge held there, C 0..1 full, HOLE 0..1 a black hole (corvus); "off" for either: none
                     try{
                         Class<?> c = Class.forName("mshaders.ShotFx", true, Vars.mods.mainLoader());
@@ -767,7 +767,7 @@ public class TestKit extends Mod{
                         else{
                             String[] p = v.split("@");
                             float d = Float.parseFloat(p[0]), b = Float.parseFloat(p[1]), q = p.length > 2 ? Float.parseFloat(p[2]) : (k.equals("shotfx") ? 0.2f : 24f);
-                            field.set(null, k.equals("shotfx") ? new float[]{lampPos[0], lampPos[1], d, b, q} : new float[]{lampPos[0], lampPos[1], d, b, q, p.length > 3 ? Float.parseFloat(p[3]) : 0f});
+                            field.set(null, k.equals("shotfx") ? new float[]{lampPos[0], lampPos[1], d, b, q, p.length > 3 && p[3].equals("ring") ? 1f : 0f} : new float[]{lampPos[0], lampPos[1], d, b, q, p.length > 3 ? Float.parseFloat(p[3]) : 0f});
                         }
                         line("  " + k + " " + v + (lampPos == null ? " (no test lamp: blocks=true first)" : ""));
                     }catch(Throwable e){
