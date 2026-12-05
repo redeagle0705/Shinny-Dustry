@@ -87,6 +87,10 @@ public class Scene{
     private long objectsFrame = -10;
 
     private float[] lightData = new float[maxLights * 4], lightColors = new float[maxLights * 4];
+    /** Per light of the list: how far the group it stands for is spread, tiles (LightClusters; 0 for a light that is itself) - packed four to a vec4 for u_spread. */
+    private float[] lightSpread = new float[maxLights];
+    private final LightClusters clusters = new LightClusters();
+    private boolean clustered;
     private int lightCount, lightMode;
     /**
      * The two passes that go through the list of lights (the light stopped by blocks, the shading of normal-mapped
@@ -94,7 +98,7 @@ public class Scene{
      * that can reach it (blitByLights). The lights of the square being drawn, and how many; "squared" while one is.
      */
     private static final int squaresX = 6, squaresY = 4;
-    private final float[] squareData = new float[maxLights * 4], squareColors = new float[maxLights * 4];
+    private final float[] squareData = new float[maxLights * 4], squareColors = new float[maxLights * 4], squareSpread = new float[maxLights];
     private int squareCount, squareIndex;
     private boolean squared;
     /** For the developer option "time of each step": the squares drawn this frame and the lights they were given, all told. */
@@ -1189,7 +1193,7 @@ public class Scene{
         if(report){
             // only while the test kit is running: lets it write into its report what really happened this frame
             System.setProperty("mshaders.status", "mask " + (mask != null) + ", lights recorded " + (tap == null ? -1 : tap.data.size / LightTap.stride) + (tap == null ? "" : ", unit lights grouped " + tap.mergedFrom + " into " + tap.mergedInto + " (base lights in view " + tap.mergeSeen + ", of units " + tap.mergeUnitsSeen + ", room " + tap.mergeRoom + ")")
-                + ", unit shapes " + unitShades.drawn() + ", shot lights as glow " + (tap == null ? 0 : tap.shotsPlain) + ", swarm " + swarm + ", bouncing waves " + WaveField.status() + ", big shots seen " + ShotFx.seenShots + " (charging frames " + ShotFx.seenCharges + ", by " + ShotFx.seenBy + ")" + ", units shaded by map " + unitsShaded + ", ground lights " + (tap == null ? -1 : tap.ground.size / LightTap.groundStride) + ", glow field " + glowField.ready() + " (last made in " + glowField.lastMillis + " ms)"
+                + ", unit shapes " + unitShades.drawn() + ", shot lights as glow " + (tap == null ? 0 : tap.shotsPlain) + ", swarm " + swarm + ", clusters " + (clustered ? clusters.lightsIn + " into " + clusters.lightsOut + " (fading " + clusters.fading + ")" : "off") + ", bouncing waves " + WaveField.status() + ", big shots seen " + ShotFx.seenShots + " (charging frames " + ShotFx.seenCharges + ", by " + ShotFx.seenBy + ")" + ", units shaded by map " + unitsShaded + ", ground lights " + (tap == null ? -1 : tap.ground.size / LightTap.groundStride) + ", glow field " + glowField.ready() + " (last made in " + glowField.lastMillis + " ms)"
                 + ", lights drawn " + (lit ? lightCount : 0) + " (squares " + squaresDrawn + ", most " + squareMost + ", split " + squaresSplit + ", full " + squaresFull + ")" + ", light pass " + lightReady + ", game lighting drawn here " + gameLit + ", glint " + glintReady + ", reflection image " + (reflection() != null) + ", motion " + (wantMotion ? motion.drawn() + " stroke(s) last frame" : "off"));
         }
         // motion blur: the world picture smeared along the way things move on the screen, before the last step (the
@@ -1249,6 +1253,13 @@ public class Scene{
         // GL lists array uniforms as "name[0]"
         if(shader.hasUniform("u_lights[0]") || shader.hasUniform("u_lights")) shader.setUniform4fv("u_lights", data, 0, count * 4);
         if(shader.hasUniform("u_colors[0]") || shader.hasUniform("u_colors")) shader.setUniform4fv("u_colors", colors, 0, count * 4);
+        // (four to a vec4: the light shader only)
+        if(shader.hasUniform("u_spread[0]") || shader.hasUniform("u_spread")){
+            float[] spread = squared ? squareSpread : lightSpread;
+            int packed = (count + 3) / 4 * 4;
+            for(int i = count; i < packed && i < spread.length; i++) spread[i] = 0f;
+            shader.setUniform4fv("u_spread", spread, 0, Math.min(packed, spread.length / 4 * 4));
+        }
     }
 
     /**
@@ -1410,6 +1421,7 @@ public class Scene{
                         int k = squareCount * 4;
                         System.arraycopy(lightData, o, squareData, k, 4);
                         System.arraycopy(lightColors, o, squareColors, k, 4);
+                        squareSpread[squareCount] = lightSpread[i];
                         squareCount++;
                         if(units){
                             boolean inWay = false;
@@ -1855,7 +1867,12 @@ public class Scene{
      * A number for where a light is. Mixed, not x * 31 + y: that is linear, and two lights a fixed step apart on the
      * tile grid ((600, 600) and (592, 848)) got the same number - and, as strong as each other, tied again.
      */
-    private static int placeOf(float[] d, int o){
+    private int placeOf(float[] d, int o){
+        // (a unit's light, or a group of them, by what gives it: LightTap.stableId)
+        if(tap != null){
+            int s = tap.stableId(d[o], d[o + 1]);
+            if(s != 0) return s;
+        }
         int h = mix(Float.floatToIntBits(d[o]));
         return mix(h + Float.floatToIntBits(d[o + 1]));
     }
@@ -1961,6 +1978,7 @@ public class Scene{
         if(lightData.length >= count * 4) return;
         lightData = new float[count * 8];
         lightColors = new float[count * 8];
+        lightSpread = new float[count * 2];
     }
 
     /** slotOf[0 .. count) sorted so that rankOrder[slotOf[s]] goes from the largest down (a merge sort: no boxing, stable). */
@@ -2034,7 +2052,12 @@ public class Scene{
             int unitsSeen = tap.mergeUnitsSeen;
             swarm = !Core.settings.getBool("mshaders-test-noswarm", false) && (swarm ? unitsSeen >= SWARM_OFF : unitsSeen > SWARM_ON);
             int limit = frameLights();
-            tap.mergeUnits(onePool ? limit : limit - limit / 8, cx, cy, hw, hh);
+            clustered = LightClusters.on();
+            if(clustered){
+                // all the lights in view as groups, no more than the light limit (LightClusters): none painted plain
+                int room = lightLimit();
+                clusters.run(tap, room, onePool ? room : room - room / 8, cx, cy, hw, hh);
+            }else tap.mergeUnits(onePool ? limit : limit - limit / 8, cx, cy, hw, hh);
         }
         float[] d = tap.data.items;
         int n = tap.data.size / LightTap.stride;
@@ -2142,7 +2165,9 @@ public class Scene{
                 lightColors[k + 2] = d[o + 5];
                 // what the light sits in; for the glow of a flying unit, how high it hangs instead (1000 + world units)
                 // a light in the air: 1000 + its height (below 100) + 100 * the radius of the unit it hangs on (whole units)
-                float code = d[o + 7] > 0f ? 1000f + Math.min(d[o + 7], 99f) + 100f * Math.min((float)Math.floor(tap.unitRadiusAt(d[o], d[o + 1])), 80f) : lampCode(d[o], d[o + 1]);
+                int cl = clustered ? i - clusters.first : -1;
+                lightSpread[lightCount] = cl >= 0 && cl < clusters.spreads.size ? clusters.spreads.get(cl) : 0f;
+                float code = cl >= 0 && cl < clusters.codes.size && !Float.isNaN(clusters.codes.get(cl)) ? clusters.codes.get(cl) : d[o + 7] > 0f ? 1000f + Math.min(d[o + 7], 99f) + 100f * Math.min((float)Math.floor(tap.unitRadiusAt(d[o], d[o + 1])), 80f) : lampCode(d[o], d[o + 1]);
                 // a light that sits on a unit: minus the radius of that unit, which then is not in the way of its own light (mshaders-light.frag, unitsOpen)
                 if(code == 0f) code = -tap.unitRadiusAt(d[o], d[o + 1]);
                 lightColors[k + 3] = code;
@@ -2160,7 +2185,7 @@ public class Scene{
      * plus 100 if that building is a core, whose light also passes through the blocks that touch it.
      * 0 when the light is not in a building (a unit, a shot).
      */
-    private static float lampCode(float x, float y){
+    static float lampCode(float x, float y){
         mindustry.gen.Building build = Vars.world.buildWorld(x, y);
         if(build == null) return 0f;
         // half the side of the building, in tiles: the light shader lets its own light out of that square only (as a

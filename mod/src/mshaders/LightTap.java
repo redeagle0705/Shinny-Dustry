@@ -170,7 +170,10 @@ public class LightTap extends LightRenderer{
     public void mergeUnits(int room, float cx, float cy, float hw, float hh){
         long frame = Core.graphics.getFrameId();
         if(frame == mergedFrame && data.size == mergedSize) return;
-        if(frame != mergedFrame) mergedFrom = mergedInto = 0;
+        if(frame != mergedFrame){
+            mergedFrom = mergedInto = 0;
+            groupIds.clear();
+        }
         mergedFrame = frame;
         findUnits();
         float[] d = data.items;
@@ -244,6 +247,8 @@ public class LightTap extends LightRenderer{
             mergedData.add(x, y, g[4] * (float)Math.pow(k, 0.25));
             mergedData.add(g[6] / g[1], g[7] / g[1], g[8] / g[1], Math.min(g[5] / k * (float)Math.sqrt(k), 1f));
             mergedData.add(height, base);
+            // (the group's name: its square, which it keeps while its units move about in it - see stableId)
+            groupIds.put(place(x, y), (int)(e.key ^ (e.key >>> 32)) | 1);
             // the units of the group are not in the way of its light: it sits on a "unit" as wide as the group
             float spread = (float)Math.sqrt(Math.max(g[12] - x, x - g[10]) * Math.max(g[12] - x, x - g[10]) + Math.max(g[13] - y, y - g[11]) * Math.max(g[13] - y, y - g[11]));
             unitRadii.put(place(x, y), Math.min(spread + widest, 80f));
@@ -388,6 +393,30 @@ public class LightTap extends LightRenderer{
         return ((long)((gx & 0xffff) << 16 | (gy & 0xffff)) << 32) | ((long)colour << 4) | up;
     }
 
+    /** The group lights of this frame, by place: the key of their group (stableId). */
+    private final IntIntMap groupIds = new IntIntMap();
+    /** (test key mshaders-test-nostableid: every light by its place, as before) */
+    private boolean noStable;
+
+    /**
+     * A name for the light at that place that stays the same while what gives it moves: a unit's own glow by the unit,
+     * a group of units (mergeUnits) by its square; 0 for any other light (it is known by its place, Scene.placeOf).
+     * The lights of the frame are ranked, and the one that had a place last frame is kept a little ahead - known by
+     * its place on the map, that never held for a unit in flight: a new place every frame. Among a swarm the lights
+     * past the limit then took turns at the places with shadows, and the shadows of the walls about them blinked
+     * ("the shadows sparkle when there are many units").
+     */
+    public int stableId(float x, float y){
+        findUnits();
+        if(noStable) return 0;
+        int p = place(x, y);
+        int g = groupIds.get(p, 0);
+        if(g != 0) return g;
+        if(!unitIds.containsKey(p)) return 0;
+        int h = unitIds.get(p, 0) * 0x9e3779b1 + 0x7f4a7c15;
+        return h == 0 ? 1 : h;
+    }
+
     private static int place(float x, float y){
         return Float.floatToIntBits(x) * 31 + Float.floatToIntBits(y);
     }
@@ -396,6 +425,7 @@ public class LightTap extends LightRenderer{
         long frame = Core.graphics.getFrameId();
         if(frame == unitsFrame) return;
         unitsFrame = frame;
+        noStable = Core.settings.getBool("mshaders-test-nostableid", false);
         unitsAt.clear();
         unitRadii.clear();
         unitIds.clear();

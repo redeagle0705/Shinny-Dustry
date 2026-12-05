@@ -38,6 +38,15 @@ uniform float u_back;
 // the picture being drawn (Scene.blitByLights) - the steps that look for units are left out for it.
 uniform vec4 u_lights[MAX_LIGHTS];
 uniform vec4 u_colors[MAX_LIGHTS];  // rgb = colour; a = what the light sits in (see reach), or 1000 + how high it hangs (flying units)
+// How far the lights a light stands for are spread, in tiles, four to a vec4 (LightClusters: a group of lights is one
+// light here; 0 for a light that is itself). The edges of its shadows are that much softer: a light that large.
+uniform vec4 u_spread[MAX_LIGHTS / 4];
+
+float spreadOf(int i){
+    vec4 s = u_spread[i / 4];
+    int c = i - (i / 4) * 4;
+    return c == 0 ? s.x : c == 1 ? s.y : c == 2 ? s.z : s.w;
+}
 
 varying vec2 v_texCoords;
 
@@ -126,7 +135,7 @@ float joinedLow(vec2 cell, vec2 toward, float need){
 // ground only while the line from the point up to the light is still lower than the block - up to
 // (height of the block) * (distance to the light) / (height of the light) from the point. So blocks throw short
 // shadows away from the unit, longer the further from it, instead of cutting its light off like a wall cuts a lamp's.
-float reach(vec2 from, vec2 to, float lamp){
+float reach(vec2 from, vec2 to, float lamp, float spread){
     if(u_masked < 0.5) return 1.0;
     vec2 p = (from + 4.0) / 8.0, q = (to + 4.0) / 8.0;   // in tiles; tile n covers n .. n + 1
     float len = distance(p, q);
@@ -179,7 +188,8 @@ float reach(vec2 from, vec2 to, float lamp){
             if(!spared){
                 float lateral = dot(p - (cell + 0.5), across);
                 float margin = halfWidth - abs(lateral);
-                float side = smoothstep(0.0, clamp(0.10 + 0.04 * t, 0.10, 0.45), margin);
+                // (a group of lights: as large as it is spread - the edge is softer the nearer the block is to the light)
+                float side = smoothstep(0.0, clamp(0.10 + 0.04 * t, 0.10, 0.45) + min(2.0 * spread * t / max(len - t, 1.0), 2.5), margin);
                 if(side < 0.999) side = max(side, joined(cell, across * (lateral < 0.0 ? -1.0 : 1.0)));
                 if(air > 0.0){
                     // a light in the air: this block is in the way only this near to the point (the end of its shadow, softened)
@@ -200,7 +210,7 @@ float reach(vec2 from, vec2 to, float lamp){
             float far = lows ? (here.b * TALLEST - base) / climb : 0.0;
             if(t < far){
                 float lateral = dot(p - (cell + 0.5), across);
-                float side = smoothstep(0.0, clamp(0.10 + 0.04 * t, 0.10, 0.45), halfWidth - abs(lateral));
+                float side = smoothstep(0.0, clamp(0.10 + 0.04 * t, 0.10, 0.45) + min(2.0 * spread * t / max(len - t, 1.0), 2.5), halfWidth - abs(lateral));
                 if(side < 0.999) side = max(side, joinedLow(cell, across * (lateral < 0.0 ? -1.0 : 1.0), base + climb * t));
                 low *= 1.0 - side * (1.0 - smoothstep(far * 0.6, far, t));
                 if(low < 0.01) return 0.0;
@@ -331,7 +341,7 @@ void main(){
             vec2 behind = world - d / along * u_back;
             if(blockOn(floor((behind + 4.0) / 8.0)) < 0.5) from = behind;
         }
-        float open = u_mode == 3 && i >= NEAR_WALKED ? 1.0 : reach(from, l.xy, code >= 1000.0 ? 1000.0 + high : max(code, 0.0));
+        float open = u_mode == 3 && i >= NEAR_WALKED ? 1.0 : reach(from, l.xy, code >= 1000.0 ? 1000.0 + high : max(code, 0.0), spreadOf(i));
         // the unit the light sits on or hangs under is not in the way of its own light: its radius
         float own = code >= 1000.0 ? floor((code - 1000.0) / 100.0) : (code < 0.0 ? -code : 0.0);
         // A light that does not hang in the air is taken to sit low, UNIT_LAMP up: a unit on the ground then shades all

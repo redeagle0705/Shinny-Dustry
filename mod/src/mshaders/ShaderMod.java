@@ -34,7 +34,7 @@ public class ShaderMod extends Mod{
     coresOn = "mshaders-cores", vaporOn = "mshaders-vapor", vaporStrength = "mshaders-vapor-strength",
     shotsOn = "mshaders-shots", shotsFlash = "mshaders-shots-flash", shotsGlow = "mshaders-shots-glow", shotsWave = "mshaders-shots-wave", shotsCharge = "mshaders-shots-charge",
     blastsOn = "mshaders-blasts", blastsShock = "mshaders-blasts-shock", blastsFlash = "mshaders-blasts-flash", blastsScorch = "mshaders-blasts-scorch", blastsScorchTime = "mshaders-blasts-scorch-time", blastsDust = "mshaders-blasts-dust", blastsBounce = "mshaders-blasts-bounce", sunAngle = "mshaders-sun-angle",
-    lightsOn = "mshaders-lights", lightsStrength = "mshaders-lights-strength", darkDepth = "mshaders-dark-depth", lightsColor = "mshaders-lights-color", lightsMoving = "mshaders-lights-moving", lightsMax = "mshaders-lights-max", lightsDetail = "mshaders-lights-detail", lightsAir = "mshaders-lights-air", lampHeight = "mshaders-lamp-height", lightsShots = "mshaders-lights-shots", shotShadows = "mshaders-shot-shadows", lightsGround = "mshaders-lights-ground", lightsUnits = "mshaders-lights-units", lightsUnitsDepth = "mshaders-lights-units-depth",
+    lightsOn = "mshaders-lights", lightsStrength = "mshaders-lights-strength", darkDepth = "mshaders-dark-depth", lightsColor = "mshaders-lights-color", lightsMoving = "mshaders-lights-moving", lightsMax = "mshaders-lights-max", lightsDetail = "mshaders-lights-detail", lightsAir = "mshaders-lights-air", lampHeight = "mshaders-lamp-height", lightsShots = "mshaders-lights-shots", shotShadows = "mshaders-shot-shadows", lightsGround = "mshaders-lights-ground", lightsUnits = "mshaders-lights-units", lightsUnitsDepth = "mshaders-lights-units-depth", lightsCluster = "mshaders-lights-cluster",
     // found, not listed: the slider appears once a thorium reactor has blown up in view (LightTap.reactorBoost)
     reactorFun = "mshaders-reactor-fun", reactorFound = "mshaders-reactor-found",
     glintOn = "mshaders-glint", glintStrength = "mshaders-glint-strength", glintBand = "mshaders-glint-band",
@@ -90,7 +90,7 @@ public class ShaderMod extends Mod{
             floorsOn, true, floorRock, 100, floorSand, 100, floorSnow, 100, floorGrass, 100, floorHot, 100, floorMetal, 100, floorRelief, 100,
             reflectOn, true, reflectStrength, 100,
             shadowOn, true, shadowLength, 15, shadowStrength, 70, shadowCycle, 4, shadowQuality, 80, shadowAo, 100, sunAngle, 45,
-            lightsOn, true, lightsStrength, 100, darkDepth, 50, lightsColor, 100, lightsMoving, 100, lightsMax, 64, lightsDetail, 100, lightsAir, 100, lampHeight, 8, lightsShots, 100, shotShadows, true, lightsGround, 100, lightsUnits, true, lightsUnitsDepth, 65,
+            lightsOn, true, lightsStrength, 100, darkDepth, 50, lightsColor, 100, lightsMoving, 100, lightsMax, 64, lightsDetail, 100, lightsAir, 100, lampHeight, 8, lightsShots, 100, shotShadows, true, lightsGround, 100, lightsUnits, true, lightsUnitsDepth, 65, lightsCluster, false,
             glintOn, true, glintStrength, 100, glintBand, 100,
             normalsOn, true, normalsStrength, 100, normalsMetal, 100, normalsHeight, true, normalsOwnLight, false, normalsOwnBlock, false, lightFromUnits, true, lightFromCores, true, boostersOn, true, boostersTint, true, boostersBreath, 100, boostersFlicker, 100, devWatch, false, devButton, false, devGlossTable, false, devClock, false, devRts, false, devSquares, true,
             shieldsOn, true, shieldsBubble, 100, shieldsRipple, 100, shieldsLight, 100, shieldsHex, 100, shieldsRefract, 100, shieldsTurns, true, shieldsSheen, 100, shieldsCrack, 100,
@@ -245,6 +245,7 @@ public class ShaderMod extends Mod{
             f.slider(lightsColor, 100, 0, 200, 5, i -> i == 0 ? off : i + "%");
             f.slider(lightsMoving, 100, 100, 500, 25, i -> i + "%");
             f.slider(lightsMax, 64, 16, Scene.maxLights, 16, i -> i + "");
+            f.check(lightsCluster, false);
             f.slider(lightsDetail, 100, 25, 100, 25, i -> i + "%");
             f.slider(lightsAir, 100, 0, 300, 25, i -> i == 0 ? off : i + "%");
             f.slider(lampHeight, 8, 0, LampHeights.most, 1, i -> i == 0 ? Core.bundle.get("mshaders.lamp-ground", "ground") : Core.bundle.format("mshaders.lamp-high", Strings.autoFixed(i / 2f, 1)));
