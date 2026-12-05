@@ -35,6 +35,11 @@ public class Blasts{
     private static final int kept = 16;
     private static final float[] blastX = new float[kept], blastY = new float[kept], blastAt = new float[kept], blastR = new float[kept];
     private static final int[] blastId = new int[kept];
+    /** Whether each explosion has been put into the grid of WaveField yet. */
+    private static final boolean[] blastFed = new boolean[kept];
+    /** How strong each explosion is drawn for the crowd it came in (Crowd: a swarm's missiles bursting, each weaker). */
+    private static final float[] blastDim = new float[kept];
+    private static final Crowd crowd = new Crowd(40f);
     private static int next, tests;
     private static final float[] uniforms = new float[kept * 4];
 
@@ -137,10 +142,24 @@ public class Blasts{
         return wrapped;
     }
 
+    /**
+     * The explosion effects seen already, by id, with when (Time.time): each is taken once. (They were looked for among
+     * the 16 kept above - with more than 16 bursting at once, a swarm's missiles, each had been pushed out by the others
+     * by its next frame and was taken again, every frame it was drawn: the same burst put into the waves over and over,
+     * bending the picture beyond recognition.)
+     */
+    private static final IntFloatMap seenIds = new IntFloatMap();
+
     private static void seen(EffectContainer e, float far, boolean marks){
-        for(int i = 0; i < kept; i++){
-            if(blastId[i] == e.id) return;
+        if(seenIds.containsKey(e.id)) return;
+        // (now and then: those long over - no explosion effect lasts four seconds)
+        // Never emptied all at once: with more than that many seen in four seconds (a swarm) the effects still being
+        // drawn were all taken again on their next frame - the very thing this map is for. Kept a shorter time instead.
+        if(seenIds.size > 1024 && Core.graphics.getFrameId() % 30 == 0){
+            float keep = seenIds.size > 8192 ? 90f : 240f;
+            for(var it = seenIds.entries().iterator(); it.hasNext();) if(Time.time - it.next().value > keep) it.remove();
         }
+        seenIds.put(e.id, Time.time);
         add(e.id, e.x, e.y, Time.time - e.time, far);
         if(marks) mark(e.x, e.y, Time.time - e.time, far);
     }
@@ -270,6 +289,9 @@ public class Blasts{
         blastY[next] = y;
         blastAt[next] = at;
         blastR[next] = far;
+        blastFed[next] = false;
+        crowd.add();
+        blastDim[next] = crowd.strength();
         next = (next + 1) % kept;
     }
 
@@ -286,13 +308,43 @@ public class Blasts{
             if(blastId[i] == 0) continue;
             float far = blastR[i], age = Time.time - blastAt[i], life = 8f + far * 0.12f;
             if(age < 0f || age >= life) continue;
-            float radius = far * 1.8f + 24f;
+            // (in a crowd each flash smaller too, not only fainter: every flash is a light that casts shadows, and a
+            // swarm's bursts on top of one another made the light passes crawl)
+            float radius = (far * 1.8f + 24f) * (0.55f + 0.45f * blastDim[i]);
             if(!view.overlaps(blastX[i] - radius, blastY[i] - radius, radius * 2f, radius * 2f)) continue;
             float k = age / life, left = (1f - k) * (1f - k);
             tint.set(Color.white).lerp(flashColor, Mathf.clamp(k * 2.5f));
             // on the ground, where it burst: the blocks around throw long shadows away from it
-            tap.addAt(blastX[i], blastY[i], radius * (0.85f + 0.15f * left), tint, Mathf.clamp(left * flash), 0f);
+            tap.addAt(blastX[i], blastY[i], radius * (0.85f + 0.15f * left), tint, Mathf.clamp(left * flash * blastDim[i]), 0f);
         }
+    }
+
+    /**
+     * The explosions that have gone off since the last look, for the grid of WaveField: those in the window x0, y0 .. x1,
+     * y1 as x, y, width of the bump, how high (up to 16); each is handed over once. The bump is as wide as the old ring
+     * was thick (a little narrower), and at least about a cell. Returns how many.
+     */
+    static int feed(float[] out, float x0, float y0, float x1, float y1, float cell){
+        int n = 0;
+        for(int i = 0; i < kept; i++){
+            if(blastId[i] == 0 || blastFed[i]) continue;
+            float age = Time.time - blastAt[i];
+            // (a test explosion set to go off a little later)
+            if(age < 0f) continue;
+            blastFed[i] = true;
+            if(age > 30f || n >= 16) continue;
+            float x = blastX[i], y = blastY[i];
+            if(x < x0 || y < y0 || x > x1 || y > y1) continue;
+            float far = blastR[i];
+            float width = Math.max(2f + far * 0.07f, cell * 1.2f);
+            out[n * 4] = x;
+            out[n * 4 + 1] = y;
+            out[n * 4 + 2] = width;
+            // (at most 200: the grid holds heights of -256 .. 256, and a reactor's bump was cut flat at that)
+            out[n * 4 + 3] = Math.min((1.5f + far * 0.05f) * width * 4f, 200f) * blastDim[i];
+            n++;
+        }
+        return n;
     }
 
     /** For the test kit: an explosion at that place at that time (Time.time), reaching that far. */

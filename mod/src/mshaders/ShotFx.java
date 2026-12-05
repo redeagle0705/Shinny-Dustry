@@ -38,6 +38,9 @@ public class ShotFx{
     static final int kept = 16;
     private static final float[] shotX = new float[kept], shotY = new float[kept], shotAt = new float[kept], shotR = new float[kept],
         shotDir = new float[kept], shotS = new float[kept], shotH = new float[kept];
+    /** How strong each shot is drawn for the crowd it came in (Crowd: many shots at once, each weaker). */
+    private static final float[] shotDim = new float[kept];
+    private static final Crowd crowd = new Crowd(30f);
     /** Shots that are a black hole letting go: a whole ring all round, not a crescent ahead. */
     private static final boolean[] shotRing = new boolean[kept];
     /** The black holes of the last frame (x, y, charge, reach) and their colours: one that was full and is gone has fired. */
@@ -145,6 +148,8 @@ public class ShotFx{
         shotH[i] = height;
         shotColor[i].set(c);
         shotRing[i] = false;
+        crowd.add();
+        shotDim[i] = crowd.strength();
         seenShots++;
     }
 
@@ -158,6 +163,7 @@ public class ShotFx{
         shotR[i] = reach * 2.4f;
         shotDir[i] = 0f;
         shotS[i] = 1f;
+        shotDim[i] = 1f;
         shotH[i] = height;
         shotColor[i].set(c);
         shotRing[i] = true;
@@ -180,6 +186,7 @@ public class ShotFx{
             shotR[i] = far;
             shotDir[i] = hold[2];
             shotS[i] = s;
+            shotDim[i] = 1f;
             shotH[i] = 12f;
             shotAt[i] = Time.time - hold[4] * life(far);
             shotColor[i].set(1f, 0.85f, 0.55f, 1f);
@@ -187,6 +194,7 @@ public class ShotFx{
             if(shotRing[i]){
                 shotR[i] = 43f * 2.4f;
                 shotS[i] = 1f;
+                shotDim[i] = 1f;
                 shotAt[i] = Time.time - hold[4] * life(shotR[i]);
                 shotColor[i].set(0.75f, 1f, 0.8f, 1f);
             }
@@ -350,6 +358,8 @@ public class ShotFx{
             }
             if(!view.overlaps(shotX[i] - far * 2f, shotY[i] - far * 2f, far * 4f, far * 4f)) continue;
             float k = age / life, s = shotS[i];
+            // (a black hole letting go is one of its kind: never dimmed for a crowd)
+            float dim = shotRing[i] ? 1f : shotDim[i];
             if(shotRing[i]){
                 burst(shotX[i], shotY[i], far, k, age, shotColor[i], shotH[i], flash, glow, tap);
                 continue;
@@ -359,14 +369,14 @@ public class ShotFx{
             if(fl > 0f){
                 if(tap != null && flash > 0f){
                     tmp.set(Color.white).lerp(shotColor[i], Mathf.clamp(age / 4f));
-                    tap.addAt(shotX[i] + Angles.trnsx(shotDir[i], 4f), shotY[i] + Angles.trnsy(shotDir[i], 4f), (24f + 70f * s) * (0.7f + 0.3f * fl), tmp, Mathf.clamp(fl * fl * flash * (0.5f + 0.5f * s)), shotH[i]);
+                    tap.addAt(shotX[i] + Angles.trnsx(shotDir[i], 4f), shotY[i] + Angles.trnsy(shotDir[i], 4f), (24f + 70f * s) * (0.7f + 0.3f * fl) * (0.55f + 0.45f * dim), tmp, Mathf.clamp(fl * fl * flash * (0.5f + 0.5f * s) * dim), shotH[i]);
                 }
                 if(glow > 0f){
-                    tmp.set(shotColor[i]).lerp(Color.white, 0.5f * fl).a(Mathf.clamp(0.75f * fl * glow));
+                    tmp.set(shotColor[i]).lerp(Color.white, 0.5f * fl).a(Mathf.clamp(0.75f * fl * glow * dim));
                     Fill.light(shotX[i], shotY[i], 20, 6f + 18f * s, tmp, tmp2.set(shotColor[i]).a(0f));
                 }
             }
-            if(glow > 0f) crescent(shotX[i], shotY[i], shotDir[i], far, k, s, shotColor[i], glow);
+            if(glow > 0f) crescent(shotX[i], shotY[i], shotDir[i], far, k, s, shotColor[i], glow * dim);
         }
         if(chargeOn > 0f){
             // (many black holes at once - a pack of corvus - each dimmer, or together they burn the picture white)
@@ -610,7 +620,7 @@ public class ShotFx{
             // (a ring all round: no direction)
             dirs[i * 4] = shotRing[i] ? 0f : Mathf.cosDeg(shotDir[i]);
             dirs[i * 4 + 1] = shotRing[i] ? 0f : Mathf.sinDeg(shotDir[i]);
-            dirs[i * 4 + 2] = shotS[i];
+            dirs[i * 4 + 2] = shotS[i] * (shotRing[i] ? 1f : shotDim[i]);
             dirs[i * 4 + 3] = life;
         }
         System.arraycopy(charges, 0, chargeUniforms, 0, chargeCount * 4);

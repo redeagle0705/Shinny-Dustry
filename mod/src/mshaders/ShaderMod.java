@@ -31,9 +31,9 @@ public class ShaderMod extends Mod{
     statusesOn = "mshaders-statuses", statusesStrength = "mshaders-statuses-strength",
     pulsesOn = "mshaders-pulses", pulsesWave = "mshaders-pulses-wave", pulsesHaze = "mshaders-pulses-haze",
     lightningMode = "mshaders-lightning", lightningFlash = "mshaders-lightning-flash", burnMode = "mshaders-burning",
-    vaporOn = "mshaders-vapor", vaporStrength = "mshaders-vapor-strength",
+    coresOn = "mshaders-cores", vaporOn = "mshaders-vapor", vaporStrength = "mshaders-vapor-strength",
     shotsOn = "mshaders-shots", shotsFlash = "mshaders-shots-flash", shotsGlow = "mshaders-shots-glow", shotsWave = "mshaders-shots-wave", shotsCharge = "mshaders-shots-charge",
-    blastsOn = "mshaders-blasts", blastsShock = "mshaders-blasts-shock", blastsFlash = "mshaders-blasts-flash", blastsScorch = "mshaders-blasts-scorch", blastsScorchTime = "mshaders-blasts-scorch-time", blastsDust = "mshaders-blasts-dust", sunAngle = "mshaders-sun-angle",
+    blastsOn = "mshaders-blasts", blastsShock = "mshaders-blasts-shock", blastsFlash = "mshaders-blasts-flash", blastsScorch = "mshaders-blasts-scorch", blastsScorchTime = "mshaders-blasts-scorch-time", blastsDust = "mshaders-blasts-dust", blastsBounce = "mshaders-blasts-bounce", sunAngle = "mshaders-sun-angle",
     lightsOn = "mshaders-lights", lightsStrength = "mshaders-lights-strength", darkDepth = "mshaders-dark-depth", lightsColor = "mshaders-lights-color", lightsMoving = "mshaders-lights-moving", lightsMax = "mshaders-lights-max", lightsDetail = "mshaders-lights-detail", lightsAir = "mshaders-lights-air", lampHeight = "mshaders-lamp-height", lightsShots = "mshaders-lights-shots", shotShadows = "mshaders-shot-shadows", lightsGround = "mshaders-lights-ground", lightsUnits = "mshaders-lights-units", lightsUnitsDepth = "mshaders-lights-units-depth",
     // found, not listed: the slider appears once a thorium reactor has blown up in view (LightTap.reactorBoost)
     reactorFun = "mshaders-reactor-fun", reactorFound = "mshaders-reactor-found",
@@ -100,9 +100,9 @@ public class ShaderMod extends Mod{
             powerOn, true, powerStrength, 100, factoriesOn, true,
             lightningMode, 1, lightningFlash, 100, burnMode, 1,
             fireOn, true, menuWorldOn, true, menuOwnSectors, true,
-            vaporOn, true, vaporStrength, 100,
+            coresOn, true, vaporOn, true, vaporStrength, 100,
             shotsOn, true, shotsFlash, 100, shotsGlow, 100, shotsWave, 100, shotsCharge, 100,
-            blastsOn, true, blastsShock, 100, blastsFlash, 100, blastsScorch, 100, blastsScorchTime, 5, blastsDust, 100,
+            blastsOn, true, blastsShock, 100, blastsFlash, 100, blastsScorch, 100, blastsScorchTime, 5, blastsDust, 100, blastsBounce, true,
             motionOn, false, motionFast, true, motionStrength, 100,
             glassOn, true, glassStrength, 100,
             postOn, true, vignette, 35, saturation, 115, contrast, 108, warmth, 15, spare, 100
@@ -151,6 +151,7 @@ public class ShaderMod extends Mod{
         Wetness.init();
         Tracks.init();
         Wakes.init();
+        WaveField.init(scene);
         Pulses.init();
         Statuses.init();
         Cutaway.init();
@@ -165,6 +166,7 @@ public class ShaderMod extends Mod{
             Log.info("[mshaders] explosion effects with a shock wave: @", Blasts.install());
             Log.info("[mshaders] big shots with a flash and a blast front: @", ShotFx.install());
             Log.info("[mshaders] vapour trails of flying units: @", VaporTrails.install());
+            Log.info("[mshaders] spinning cores in the rings of units: @", UnitCores.install());
             Log.info("[mshaders] smoke effects with a shadow: @", SmokeShadows.install());
             Log.info("[mshaders] lightning drawn by the mod: @", Sparks.install());
             Log.info("[mshaders] fire effects drawn by the mod: @", Burns.install());
@@ -283,6 +285,7 @@ public class ShaderMod extends Mod{
             f.slider(cutawaySize, 100, 50, 200, 10, i -> i + "%");
             f.check(statusesOn, true);
             f.slider(statusesStrength, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
+            f.check(coresOn, true);
             f.check(vaporOn, true);
             f.slider(vaporStrength, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
 
@@ -336,6 +339,7 @@ public class ShaderMod extends Mod{
             f.section("blasts");
             f.check(blastsOn, true);
             f.slider(blastsShock, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
+            f.check(blastsBounce, true);
             f.slider(blastsFlash, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
             f.slider(blastsDust, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
             f.slider(blastsScorch, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
@@ -533,7 +537,7 @@ public class ShaderMod extends Mod{
      */
     static final String[] mainSwitches = {liquidsOn, waterOn, iceOn, floorsOn, reflectOn, shadowOn, lightsOn, glintOn, normalsOn,
         boostersOn, shieldsOn, pulsesOn, statusesOn, orePeekOn, weatherOn, wetOn, cloudsOn, heatOn, beamsOn, fireOn, menuWorldOn,
-        hitHeatOn, tracksOn, wakesOn, dayCampaign, dayOwn, smokeShadowsOn, powerOn, factoriesOn, blastsOn, shotsOn, vaporOn, motionOn, glassOn, postOn,
+        hitHeatOn, tracksOn, wakesOn, dayCampaign, dayOwn, smokeShadowsOn, powerOn, factoriesOn, blastsOn, shotsOn, vaporOn, coresOn, motionOn, glassOn, postOn,
         lightsUnits, shotShadows, lightFromUnits, lightFromCores};
 
     /**
@@ -596,7 +600,7 @@ public class ShaderMod extends Mod{
             }
             case "mobile" -> {
                 for(String key : new String[]{liquidsOn, waterOn, iceOn, floorsOn, reflectOn, glintOn, normalsOn, heatOn, boostersOn,
-                    shieldsOn, tracksOn, wakesOn, smokeShadowsOn, blastsOn, shotsOn, vaporOn, motionOn, postOn, shadowOn, lightsOn, lightsUnits, lightFromUnits,
+                    shieldsOn, tracksOn, wakesOn, smokeShadowsOn, blastsOn, shotsOn, vaporOn, coresOn, motionOn, postOn, shadowOn, lightsOn, lightsUnits, lightFromUnits,
                     weatherOn, wetOn, cloudsOn, dayCampaign, dayOwn, menuWorldOn}){
                     s.put(key, false);
                 }

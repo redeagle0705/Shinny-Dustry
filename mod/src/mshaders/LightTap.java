@@ -269,26 +269,35 @@ public class LightTap extends LightRenderer{
         glowFrame = frame;
         float[] d = data.items;
         int n = data.size / stride;
+        // this frame's moving lights, found once (the search below looked through every light of the frame for each one)
+        shotRows.clear();
+        for(int j = 0; j < n; j++) if(d[j * stride + 8] == shot) shotRows.add(j * stride);
+        int[] rows = shotRows.items;
+        // A crowd of them - a swarm's missiles: no afterglows. One going out among a hundred is not seen, and the search
+        // is a hundred times a hundred. (And with the game slow, missiles fly further than the search reaches in a frame,
+        // so all of them seemed to go out every frame: hundreds of afterglows on top, slower still - "17 fps".)
+        boolean crowd = shotRows.size > 64 || prevShots.size / stride > 64;
+        // how far a light may have moved since the last frame and still be the same one (a fast shot, a slow frame)
+        float moved = 8f * Math.min(arc.util.Time.delta, 6f);
         // the lights of last frame that went: each becomes an afterglow
         float[] p = prevShots.items;
-        for(int i = 0, m = prevShots.size / stride; i < m; i++){
+        for(int i = 0, m = crowd ? 0 : prevShots.size / stride; i < m; i++){
             int o = i * stride;
-            float px = p[o], py = p[o + 1], pr = p[o + 2], reach = Math.max(12f, pr * 0.5f);
+            float px = p[o], py = p[o + 1], pr = p[o + 2], reach = Math.max(12f, pr * 0.5f) + moved;
             boolean still = false;
-            for(int j = 0; j < n && !still; j++){
-                int q = j * stride;
-                if(d[q + 8] != shot) continue;
+            for(int j = 0; j < shotRows.size && !still; j++){
+                int q = rows[j];
                 float dx = d[q] - px, dy = d[q + 1] - py;
                 if(dx * dx + dy * dy < reach * reach && Math.abs(d[q + 3] - p[o + 3]) + Math.abs(d[q + 4] - p[o + 4]) + Math.abs(d[q + 5] - p[o + 5]) < 0.5f) still = true;
             }
-            if(still || glows.size / glowStride >= 256) continue;
+            if(still || glows.size / glowStride >= 128) continue;
             glows.add(px, py, pr, p[o + 3]);
             glows.add(p[o + 4], p[o + 5], p[o + 6], p[o + 7]);
             glows.add(arc.util.Time.time, Math.min(6f + pr * 0.06f, 22f));
         }
         // this frame's own moving lights, for the next frame
         prevShots.clear();
-        for(int j = 0; j < n; j++) if(d[j * stride + 8] == shot) prevShots.addAll(d, j * stride, stride);
+        for(int j = 0; j < shotRows.size; j++) prevShots.addAll(d, rows[j], stride);
         // the afterglows: fading, then gone
         float[] g = glows.items;
         int w = 0;
@@ -307,8 +316,51 @@ public class LightTap extends LightRenderer{
     }
 
     private final FloatSeq prevShots = new FloatSeq(), glows = new FloatSeq();
+    private final arc.struct.IntSeq shotRows = new arc.struct.IntSeq();
     private static final int glowStride = 10;
     private long glowFrame = -1;
+
+    /** Shot lights in view above which they are only glow (plainShots), and below which they are lights again. */
+    static final int SHOT_CROWD = 48, SHOT_CROWD_OFF = 36;
+    private long shotPlainFrame = -1;
+    private boolean shotCrowd;
+    /** This frame: how many shot lights were painted as glow only (for the test kit). */
+    public int shotsPlain;
+
+    /**
+     * A crowd of shot lights - a swarm's missiles, a hundred at once: each was a light of its own that casts shadows,
+     * taking the places of the lights walked past the blocks. The light passes slowed to a crawl under them (squares
+     * split, lights dropped and painted again square by square), and which lights got a place changed from frame to
+     * frame - the shadows among the swarm flickered ("the shadows sparkle in the zenith test"). More than SHOT_CROWD in
+     * view (until they are fewer than SHOT_CROWD_OFF again): they are glow only (the group plain) - each still where its
+     * missile is, as bright, but casting no shadows and taking no place. One big shot among few stays a light. (Putting
+     * those near one another together as one light was tried first: its middle jumped from frame to frame as missiles
+     * flew in and out of its square, and its shadows with it.) Called once a frame, after the afterglow.
+     */
+    public void plainShots(float cx, float cy, float hw, float hh){
+        long frame = Core.graphics.getFrameId();
+        if(frame == shotPlainFrame) return;
+        shotPlainFrame = frame;
+        shotsPlain = 0;
+        if(Core.settings.getBool("mshaders-test-noshotplain", false)){
+            shotCrowd = false;
+            return;
+        }
+        float[] d = data.items;
+        int n = data.size / stride, inView = 0;
+        for(int i = 0; i < n; i++){
+            int o = i * stride;
+            if(d[o + 8] == shot && seen(d, o, cx, cy, hw, hh)) inView++;
+        }
+        shotCrowd = shotCrowd ? inView >= SHOT_CROWD_OFF : inView > SHOT_CROWD;
+        if(!shotCrowd) return;
+        for(int i = 0; i < n; i++){
+            int o = i * stride;
+            if(d[o + 8] != shot) continue;
+            d[o + 8] = plain;
+            shotsPlain++;
+        }
+    }
 
         private static boolean seen(float[] d, int o, float cx, float cy, float hw, float hh){
         float reach = d[o + 2] * 2.8f;

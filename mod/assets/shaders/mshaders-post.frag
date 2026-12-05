@@ -63,6 +63,14 @@ uniform vec4 u_heats[24];      // hot things in view: x, y in world units, how f
 uniform float u_heat;          // strength of the heat haze, 0 = none
 uniform float u_shock;         // strength of the shock waves, 0 = none
 uniform float u_flash;         // strength of the flashes of explosions, 0 = none
+uniform float u_waveSim;       // 1: the shock waves are run on a grid that walls throw them back from (WaveField.java), read from u_waveField, not worked out as rings here
+#ifdef WAVES
+// (only on a card with room for a tenth picture: on one with eight or nine a sampler more than it has would stop the whole shader from linking)
+uniform sampler2D u_waveField; // that grid as a smooth picture: rg = the slope of the air (0.5 = flat, 1/16 world unit), b = how bright the front is
+#endif
+uniform float u_waveDebug;     // test kit: the grid drawn over the picture (red, green = slope, blue = front)
+vec3 waveSeen = vec3(0.0);
+uniform vec4 u_waveRect;       // where the grid lies: lower-left corner, size, world units (size 0 = no wave alive)
 uniform vec4 u_shots[16];      // big shots of late (ShotFx.java): x, y of the muzzle in world units, age in ticks, how far the front runs (0 = not in use)
 uniform vec4 u_shotDirs[16];   // their direction (cos, sin), how big (0 .. 1), how long the front lives in ticks
 uniform float u_shotWave;      // strength of the bend at the front of a shot, 0 = none
@@ -145,6 +153,22 @@ float sunBand(vec2 world, vec2 dir, float t){
 // and in "lit" how bright the front of the wave is.
 vec2 blastWarp(vec2 uv, vec2 world, out float lit){
     lit = 0.0;
+#ifdef WAVES
+    if(u_waveSim > 0.5){
+        // the waves of the grid (WaveField.java): the picture is bent by the slope of the air, as by the ring below
+        if(u_waveRect.z < 1.0) return uv;
+        vec2 q = (world - u_waveRect.xy) / u_waveRect.zw;
+        if(q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0) return uv;
+        vec3 f = texture2D(u_waveField, q).rgb;
+        // (flat air is stored as 128 of 255, not as 0.5: WaveField's slope pass)
+        vec2 slope = (f.rg - 128.0 / 255.0) * 16.0;
+        // (eased off when it is steep: many waves on top of one another bent the picture beyond recognition)
+        slope /= 1.0 + length(slope) * 0.08;
+        lit = f.b * u_shock;
+        waveSeen = vec3(abs(f.r - 0.5) * 8.0, abs(f.g - 0.5) * 8.0, f.b * 4.0);
+        return uv - slope * u_shock / u_resolution;
+    }
+#endif
     vec2 push = vec2(0.0);
     for(int i = 0; i < 16; i++){
         vec4 b = u_blasts[i];
@@ -580,6 +604,7 @@ void main(){    vec2 uv = v_texCoords;
     vec3 holeRing = vec3(0.0);
     if(u_chargeWarp > 0.001) uv = chargePull(uv, uv * u_resolution + u_campos, holeDark, holeRing);
     vec3 color = texture2D(u_texture, uv).rgb;
+    if(u_waveDebug > 0.5) color = color * 0.3 + waveSeen;
     color = color * (1.0 - holeDark) + holeRing;
     vec2 world = uv * u_resolution + u_campos;
     // How bright drops of rain and running water show: by day the sun; at night they still catch the moon (not less

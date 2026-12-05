@@ -86,6 +86,17 @@ public class Boosters{
      * waves, but each swing many times as far.)
      */
     private static float tempo = 1f;
+    /**
+     * A swarm of engines in view (a few hundred zeniths): each flame is drawn plainer - fewer pieces along its streaks,
+     * no flicker and no licks breaking off, nothing laid on it. The maker, with a swarm of zeniths at 17 frames a second:
+     * "units like zenith should be toned down a bit". Measured, 300 zeniths fighting at 1920x1080: the flames alone took
+     * about 11 ms a frame (every engine four streaks of up to sixteen pieces, three quads each). Starts above
+     * CROWD_ON engines drawn in the frame before, stops below CROWD_OFF, so a count at the edge does not switch every frame.
+     * (test key mshaders-test-noflamecrowd: never)
+     */
+    static final int CROWD_ON = 80, CROWD_OFF = 56;
+    private static boolean crowd, history = true, ease = true;
+    private static int drawnNow, drawnLast;
 
     /** The tempo of the flicker for an engine of that radius: 1 up to a radius of 3, then falling, never below a third. */
     private static float tempoOf(float rad){
@@ -335,6 +346,11 @@ public class Boosters{
             tinted = Core.settings.getBool(ShaderMod.boostersTint, true);
             breathing = Math.max(ShaderMod.percent(ShaderMod.boostersBreath, 100), 0f);
             flicker = Math.max(ShaderMod.percent(ShaderMod.boostersFlicker, 100), 0f);
+            history = Core.settings.getBool("mshaders-flame-history", true);
+            ease = Core.settings.getBool("mshaders-flame-ease", true);
+            drawnLast = drawnNow;
+            drawnNow = 0;
+            crowd = !Core.settings.getBool("mshaders-test-noflamecrowd", false) && (crowd ? drawnLast >= CROWD_OFF : drawnLast > CROWD_ON);
             if(soft == null) soft = Core.atlas.find("circle-shadow");
         }
         return on && soft != null && soft.found();
@@ -598,7 +614,8 @@ public class Boosters{
             // how fast the unit drifts sideways, to the left of the exhaust, as a share of its top speed
             float drift = Mathf.clamp((unit.vel.x * -ay + unit.vel.y * ax) / top, -1f, 1f);
             // the streaks bend by what the unit has really turned (see Past)
-            boolean record = Core.settings.getBool("mshaders-flame-history", true);
+            drawnNow++;
+            boolean record = history;
             bends = record ? pastOf(unit) : null;
             engine(ex, ey, rad, out, push, drift, record ? 0f : turnOf(unit), unit.id * 3.7f + x * 1.3f + y * 0.7f, Mathf.clamp(scale), team, type.engineColorInner, look,
                 Vars.state.rules.lighting && Vars.renderer.lights != null);
@@ -626,12 +643,12 @@ public class Boosters{
 
             // a streak that grows longer grows a little wider too
             // the flame flickers the more, the harder the engine pushes
-            flare = flicker * (0.35f + 0.65f * Mathf.clamp(push));
+            flare = crowd && !previewing ? 0f : flicker * (0.35f + 0.65f * Mathf.clamp(push));
             tempo = tempoOf(rad);
             burn(ex, ey, out, rad, length, (1f + 0.25f * Mathf.clamp(push)) * look.width, bend, lean, ripple, phase, team, hot, bright);
             flare = 0f;
             tempo = 1f;
-            if(look.style != plain) ornaments(look.style, ex, ey, out, rad * look.width, length, bend, lean, push, time, seed, team, hot, bright);
+            if(look.style != plain && !(crowd && !previewing)) ornaments(look.style, ex, ey, out, rad * look.width, length, bend, lean, push, time, seed, team, hot, bright);
 
             // On a dark map the streak is a light, not a painted thing the dark lies on: its glow goes into the game's
             // light picture, the way the game puts the glow of its lasers there (nothing stops this light - it hangs
@@ -750,7 +767,7 @@ public class Boosters{
             Draw.blend(Blending.additive);
             // the glow along the streak: the same streak again, wide and faint, so it follows every curve
             // (one soft sprite pulled long lay straight from nozzle to tip, beside a streak that curved)
-            easeIn = Core.settings.getBool("mshaders-flame-ease", true) ? rad * 1.9f * thick : 0f;
+            easeIn = ease ? rad * 1.9f * thick : 0f;
             streak(ex, ey, out, length, 1f, bend, lean, ripple, phase, rad * 1.9f * thick, 0f, team.r, team.g, team.b, team.r, team.g, team.b, 0.3f * bright);
             easeIn = 0f;
             // the white-hot line inside
@@ -810,7 +827,8 @@ public class Boosters{
         private static void streak(float ex, float ey, float out, float length, float span, float bend, float lean, float ripple, float phase, float wide, float solid,
                                    float r, float g, float b, float r0, float g0, float b0, float alpha){
             // (a flame that flickers needs more pieces towards its far end)
-            int steps = flare > 0.001f ? 16 : 9;
+            // (in a swarm fewer: the pieces are spaced closer at the nozzle, so the far end only gets coarser)
+            int steps = flare > 0.001f ? 16 : crowd && !previewing ? 5 : 9;
             float sx = -Mathf.sinDeg(out), sy = Mathf.cosDeg(out);
             float px = 0f, py = 0f, pw = 0f, pMid = 0f, pRim = 0f, pnx = 0f, pny = 0f;
             for(int i = 0; i <= steps; i++){

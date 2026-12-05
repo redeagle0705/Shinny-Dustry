@@ -103,6 +103,9 @@ public class TestKit extends Mod{
     final Seq<String[]> shots = new Seq<>();
     final StringBuilder report = new StringBuilder();
     int index = -1, phase, fpsFrames;
+    /** fps=true: the slowest frame of the shot (ms), counted from the start of the shot, and when it came (s). */
+    float worstFrame, worstAt;
+    long lastFrameNanos;
     /** gl=true: the counter of the engine, and what it counted over the frames of this shot. */
     arc.profiling.GLProfiler profiler;
     boolean glShot;
@@ -188,6 +191,8 @@ public class TestKit extends Mod{
     float heldShot = -1f, heldDx, heldDy;
     mindustry.gen.Bullet shotHeld;
     int many, baseMany;
+    /** many=N: how far out from the middle of the view they are scattered, a share of the view (0.45 = over all of it; small = packed together, as a swarm's missiles). */
+    float manySpread = 0.45f;
     float[] beamPos;
     byte[] lastFrame;
     int flickerFrames, flickerCount = 8;
@@ -300,6 +305,10 @@ public class TestKit extends Mod{
         // frame rate measurements need the frame limiters off (test profile only)
         Core.settings.put("vsync", false);
         Core.settings.put("fpscap", 245);
+        // silent: the tests run while the maker is at the computer ("turn the sound down a bit")
+        Core.settings.put("sfxvol", 0);
+        Core.settings.put("musicvol", 0);
+        Core.settings.put("ambientvol", 0);
         Events.on(ClientLoadEvent.class, e -> Core.app.post(this::start));
     }
 
@@ -569,6 +578,17 @@ public class TestKit extends Mod{
                 pendingPreview = null;
             }
         }
+        if(fpsShot){
+            long now = Time.nanos();
+            if(lastFrameNanos != 0L){
+                float ms = (now - lastFrameNanos) / 1e6f;
+                if(ms > worstFrame){
+                    worstFrame = ms;
+                    worstAt = elapsed;
+                }
+            }
+            lastFrameNanos = now;
+        }
         if(elapsed >= 0.5f){
             if(fpsFrames == 0) fpsStart = Time.nanos();
             fpsFrames++;
@@ -667,6 +687,7 @@ public class TestKit extends Mod{
                 float seconds = Time.timeSinceNanos(fpsStart) / 1e9f;
                 line("  frame rate: " + Strings.fixed((fpsFrames - 1) / seconds, 0) + " fps (" + (fpsFrames - 1) + " frames in " + Strings.fixed(seconds, 2) + " s) at "
                     + Core.graphics.getWidth() + "x" + Core.graphics.getHeight() + ", vsync and fps cap off");
+                line("  slowest frame: " + Strings.fixed(worstFrame, 1) + " ms, " + Strings.fixed(worstAt, 2) + " s into the shot (units now " + mindustry.gen.Groups.unit.size() + ")");
             }
             if(glShot && glFrames > 0){
                 line("  a frame: " + glDraws / glFrames + " draw calls, " + glBinds / glFrames + " texture bindings, " + glSwitches / glFrames + " shader switches, "
@@ -689,6 +710,8 @@ public class TestKit extends Mod{
         lamp = false;
         fpsShot = false;
         fpsFrames = 0;
+        worstFrame = 0f;
+        lastFrameNanos = 0L;
         glShot = false;
         glFrames = glDraws = glBinds = glSwitches = glCalls = 0;
         if(profiler != null && profiler.isEnabled()) profiler.disable();
@@ -791,6 +814,17 @@ public class TestKit extends Mod{
                         line("  " + k + ": " + e);
                     }
                 }
+                case "killall" -> {
+                    // killall=true: every unit of the player's team in the world dies now (a whole army blowing up at once)
+                    int killed = 0;
+                    for(var u : mindustry.gen.Groups.unit.copy(new arc.struct.Seq<>())){
+                        if(u.team == Vars.player.team() && u != Vars.player.unit()){
+                            u.kill();
+                            killed++;
+                        }
+                    }
+                    line("  killed " + killed + " units");
+                }
                 case "unitcap" -> {
                     // unitcap=N: the team unit limit (per type) set to N, not counting cores (big armies: type.spawn checks no limit, but units over it are removed)
                     Vars.state.rules.unitCapVariable = false;
@@ -878,6 +912,7 @@ public class TestKit extends Mod{
                 }
                 case "many" -> many = Integer.parseInt(v);
                 case "basemany" -> baseMany = Integer.parseInt(v);
+                case "manyspread" -> manySpread = Float.parseFloat(v);
                 case "illuminator" -> placeIlluminator();
                 case "lampconfig" -> {
                     // lampconfig=true: open the config of the illuminator (illuminator=true), as a tap on it does
@@ -2734,7 +2769,7 @@ public class TestKit extends Mod{
             }
         }
         for(int i = 0; i < many; i++){
-            float fx = Mathf.randomSeed(i * 2 + 1, -1f, 1f) * Core.camera.width * 0.45f, fy = Mathf.randomSeed(i * 2 + 2, -1f, 1f) * Core.camera.height * 0.45f;
+            float fx = Mathf.randomSeed(i * 2 + 1, -1f, 1f) * Core.camera.width * manySpread, fy = Mathf.randomSeed(i * 2 + 2, -1f, 1f) * Core.camera.height * manySpread;
             Drawf.light(camX + fx, camY + fy, 14f, Color.valueOf("ffd37f"), 0.5f);
         }
         if(burn > 0 && !Vars.state.isPaused() && Time.time - lastBurn >= 30f){

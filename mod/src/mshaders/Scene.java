@@ -352,7 +352,7 @@ public class Scene{
                 Log.warn("[mshaders] room for @ lights refused by the graphics card, staying at 64: @", maxLights, t.getMessage());
             }
             String lightsDefine = "#define MAX_LIGHTS " + shaderLights + "\n";
-            composite = new Shader(vert, (ownGlowUsable() ? "#define ADDED\n" : "") + Vars.tree.get("shaders/mshaders-post.frag").readString()){
+            composite = new Shader(vert, (ownGlowUsable() ? "#define ADDED\n" : "") + (wavesUsable() ? "#define WAVES\n" : "") + Vars.tree.get("shaders/mshaders-post.frag").readString()){
                 @Override
                 public void apply(){
                     applyComposite(this);
@@ -1189,7 +1189,7 @@ public class Scene{
         if(report){
             // only while the test kit is running: lets it write into its report what really happened this frame
             System.setProperty("mshaders.status", "mask " + (mask != null) + ", lights recorded " + (tap == null ? -1 : tap.data.size / LightTap.stride) + (tap == null ? "" : ", unit lights grouped " + tap.mergedFrom + " into " + tap.mergedInto + " (base lights in view " + tap.mergeSeen + ", of units " + tap.mergeUnitsSeen + ", room " + tap.mergeRoom + ")")
-                + ", unit shapes " + unitShades.drawn() + ", big shots seen " + ShotFx.seenShots + " (charging frames " + ShotFx.seenCharges + ", by " + ShotFx.seenBy + ")" + ", units shaded by map " + unitsShaded + ", ground lights " + (tap == null ? -1 : tap.ground.size / LightTap.groundStride) + ", glow field " + glowField.ready() + " (last made in " + glowField.lastMillis + " ms)"
+                + ", unit shapes " + unitShades.drawn() + ", shot lights as glow " + (tap == null ? 0 : tap.shotsPlain) + ", swarm " + swarm + ", bouncing waves " + WaveField.status() + ", big shots seen " + ShotFx.seenShots + " (charging frames " + ShotFx.seenCharges + ", by " + ShotFx.seenBy + ")" + ", units shaded by map " + unitsShaded + ", ground lights " + (tap == null ? -1 : tap.ground.size / LightTap.groundStride) + ", glow field " + glowField.ready() + " (last made in " + glowField.lastMillis + " ms)"
                 + ", lights drawn " + (lit ? lightCount : 0) + " (squares " + squaresDrawn + ", most " + squareMost + ", split " + squaresSplit + ", full " + squaresFull + ")" + ", light pass " + lightReady + ", game lighting drawn here " + gameLit + ", glint " + glintReady + ", reflection image " + (reflection() != null) + ", motion " + (wantMotion ? motion.drawn() + " stroke(s) last frame" : "off"));
         }
         // motion blur: the world picture smeared along the way things move on the screen, before the last step (the
@@ -1831,6 +1831,15 @@ public class Scene{
      */
     private long[] order = new long[0], cutOrder = new long[0];
     private boolean onePool, oldPick;
+    /**
+     * A swarm in view: more lights of units than SWARM_ON (until fewer than SWARM_OFF). The frame then takes only the
+     * setting's worth of lights, as on a phone (frameLights); the rest are painted as plain glows. A swarm's lights
+     * all sit in one bunch, so nearly every square they reach is full and cut up - measured with 300 zeniths fighting
+     * at 1920x1080: about 90 frames a second at twice the setting, 330 at the setting. Among a few hundred units the
+     * shadow of each one's own glow is not something anyone picks out. (test key mshaders-test-noswarm: never)
+     */
+    static final int SWARM_ON = 96, SWARM_OFF = 64;
+    private boolean swarm;
     /** Where the lights stood that had a place in the frame before (pickLights runs more than once a frame: the last). */
     private arc.struct.IntSet shownLast = new arc.struct.IntSet(), shownThis = new arc.struct.IntSet();
     private long shownFrame = -1;
@@ -1944,7 +1953,7 @@ public class Scene{
      */
     private int frameLights(){
         int limit = lightLimit();
-        if(onePool || Vars.mobile || limit < 64 || Core.settings.getBool("mshaders-test-framecap", false)) return limit;
+        if(onePool || Vars.mobile || limit < 64 || swarm || Core.settings.getBool("mshaders-test-framecap", false)) return limit;
         return Math.min(limit * Math.max(Core.settings.getInt("mshaders-test-framemul", 2), 1), 2048);
     }
 
@@ -2017,8 +2026,13 @@ public class Scene{
         float cx = Core.camera.position.x, cy = Core.camera.position.y, hw = Core.camera.width / 2f, hh = Core.camera.height / 2f;
         // lights of shots and effects that went out this frame fade instead (LightTap.afterglow)
         if(!Core.settings.getBool("mshaders-test-noafterglow", false)) tap.afterglow();
+        // a crowd of shot lights (a swarm's missiles): glow only (LightTap.plainShots)
+        tap.plainShots(cx, cy, hw, hh);
         // more lights of the base and units in view than places for them: the units packed together as one light each
         {
+            // (by the units' lights in view the frame before: mergeUnits counts them)
+            int unitsSeen = tap.mergeUnitsSeen;
+            swarm = !Core.settings.getBool("mshaders-test-noswarm", false) && (swarm ? unitsSeen >= SWARM_OFF : unitsSeen > SWARM_ON);
             int limit = frameLights();
             tap.mergeUnits(onePool ? limit : limit - limit / 8, cx, cy, hw, hh);
         }
@@ -2186,6 +2200,7 @@ public class Scene{
         if(s.hasUniform("u_sunDir")) s.setUniformf("u_sunDir", ShaderMod.sunX(), ShaderMod.sunY());
         setCamera(s);
         Blasts.apply(s);
+        WaveField.apply(s);
         ShotFx.apply(s);
         Pulses.apply(s);
         HeatHaze.apply(s);
@@ -2247,6 +2262,11 @@ public class Scene{
     static boolean ownGlowUsable(){
         if(textureUnits < 0) textureUnits = Math.min(Gl.getInt(Gl.maxTextureImageUnits), Gl.getInt(Gl.maxCombinedTextureImageUnits));
         return textureUnits > 8;
+    }
+
+    /** Room for the grid of the bouncing waves too (WaveField, on unit 9): a tenth picture in the last step (#define WAVES). */
+    static boolean wavesUsable(){
+        return ownGlowUsable() && textureUnits > 9;
     }
 
     // Shader.setUniform* throws for a uniform the GLSL compiler removed, so check first
