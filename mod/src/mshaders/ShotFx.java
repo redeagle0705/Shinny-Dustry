@@ -55,6 +55,13 @@ public class ShotFx{
     private static int chargeCount;
     private static final float[] chargeUniforms = new float[chargesKept * 4], holeUniforms = new float[chargesKept * 4];
 
+    /** Big laser beams in view this frame (corvus): x, y of the start, share of its life gone, length; and cos, sin, width. */
+    static final int beamsKept = 4;
+    private static final float[] beams = new float[beamsKept * 4], beamDirs = new float[beamsKept * 4];
+    private static int beamCount;
+    /** Test kit: a beam held at x, y, direction, share of its life gone, length, width. */
+    static float[] holdBeam;
+
     /** Turrets near the view (looked up every few frames) and what was last seen of each: heat, the frame. */
     private static final Seq<Building> turrets = new Seq<>();
     private static long lastLook = -100;
@@ -189,6 +196,17 @@ public class ShotFx{
         long frame = Core.graphics.getFrameId();
         Core.camera.bounds(view);
         view.grow(64f);
+        beamCount = 0;
+        if(holdBeam != null) beam(holdBeam[0], holdBeam[1], holdBeam[2], holdBeam[3], holdBeam[4], holdBeam[5]);
+        for(Bullet b : Groups.bullet){
+            if(beamCount >= beamsKept) break;
+            // a heavy laser (corvus): the beam itself is an instant line that lasts a moment
+            if(!(b.type instanceof LaserBulletType l) || l.width < 30f) continue;
+            float len = b.fdata > 0f ? b.fdata : l.length;
+            float ex = b.x + Angles.trnsx(b.rotation(), len), ey = b.y + Angles.trnsy(b.rotation(), len);
+            if(!view.overlaps(Math.min(b.x, ex) - l.width, Math.min(b.y, ey) - l.width, Math.abs(ex - b.x) + l.width * 2f, Math.abs(ey - b.y) + l.width * 2f)) continue;
+            beam(b.x, b.y, b.rotation(), b.fin(), len, l.width);
+        }
         if(frame - lastLook >= 10){
             lastLook = frame;
             turrets.clear();
@@ -280,6 +298,19 @@ public class ShotFx{
      */
     static float hole(float delay){
         return Mathf.clamp((delay - 50f) / 30f);
+    }
+
+    private static void beam(float x, float y, float dir, float k, float len, float width){
+        if(beamCount >= beamsKept) return;
+        int i = beamCount++;
+        beams[i * 4] = x;
+        beams[i * 4 + 1] = y;
+        beams[i * 4 + 2] = k;
+        beams[i * 4 + 3] = len;
+        beamDirs[i * 4] = Mathf.cosDeg(dir);
+        beamDirs[i * 4 + 1] = Mathf.sinDeg(dir);
+        beamDirs[i * 4 + 2] = width;
+        beamDirs[i * 4 + 3] = 0f;
     }
 
     private static void charging(float x, float y, float dir, float c, float reach, Color colour, float height, float hole){
@@ -593,7 +624,10 @@ public class ShotFx{
             holeUniforms[i * 4 + 2] = chargeColor[i].g;
             holeUniforms[i * 4 + 3] = chargeColor[i].b;
         }
-        if(s.hasUniform("u_shotWave")) s.setUniformf("u_shotWave", live > 0 ? wave : 0f);
+        if(s.hasUniform("u_shotWave")) s.setUniformf("u_shotWave", live > 0 || beamCount > 0 ? wave : 0f);
+        for(int i = beamCount; i < beamsKept; i++) beams[i * 4 + 3] = 0f;
+        if(s.hasUniform("u_beams[0]") || s.hasUniform("u_beams")) s.setUniform4fv("u_beams", beams, 0, beamsKept * 4);
+        if(s.hasUniform("u_beamDirs[0]") || s.hasUniform("u_beamDirs")) s.setUniform4fv("u_beamDirs", beamDirs, 0, beamsKept * 4);
         if(s.hasUniform("u_chargeWarp")) s.setUniformf("u_chargeWarp", chargeCount > 0 ? warp : 0f);
         if(s.hasUniform("u_shots[0]") || s.hasUniform("u_shots")) s.setUniform4fv("u_shots", uniforms, 0, kept * 4);
         if(s.hasUniform("u_shotDirs[0]") || s.hasUniform("u_shotDirs")) s.setUniform4fv("u_shotDirs", dirs, 0, kept * 4);

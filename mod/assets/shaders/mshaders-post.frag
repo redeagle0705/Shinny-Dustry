@@ -66,6 +66,8 @@ uniform float u_flash;         // strength of the flashes of explosions, 0 = non
 uniform vec4 u_shots[16];      // big shots of late (ShotFx.java): x, y of the muzzle in world units, age in ticks, how far the front runs (0 = not in use)
 uniform vec4 u_shotDirs[16];   // their direction (cos, sin), how big (0 .. 1), how long the front lives in ticks
 uniform float u_shotWave;      // strength of the bend at the front of a shot, 0 = none
+uniform vec4 u_beams[4];       // heavy laser beams (corvus): x, y of the start, share of life gone, length (0 = not in use)
+uniform vec4 u_beamDirs[4];    // their direction (cos, sin), width
 uniform vec4 u_charges[16];     // shots being charged in view: x, y, charge (0 .. 1), reach in world units (0 = not in use)
 uniform float u_chargeWarp;    // strength of the pull round a charge, 0 = none
 uniform vec4 u_chargeHoles[16]; // the same charges as black holes (corvus): radius of the dark heart in world units (0 = not one), colour
@@ -190,6 +192,39 @@ vec2 shotWarp(vec2 uv, vec2 world){
         float fade = (1.0 - k) * (1.0 - k);
         float bump = -x * exp(-x * x) * 1.6;
         push += to / max(d, 0.001) * bump * (0.8 + 2.2 * dr.z) * fade * arc;
+    }
+    return uv - push * u_shotWave / u_resolution;
+}
+
+// A heavy laser beam (corvus): the air round the beam is thrown out sideways - a front that runs out from the whole
+// length of the beam, pushing the picture away ahead of it - and close to the beam it shimmers, waves running along it,
+// as long as the beam lasts. Softly gone at both ends of the beam.
+vec2 beamWarp(vec2 uv, vec2 world){
+    vec2 push = vec2(0.0);
+    for(int i = 0; i < 4; i++){
+        vec4 b = u_beams[i];
+        if(b.w < 0.5) continue;
+        vec4 dr = u_beamDirs[i];
+        vec2 to = world - b.xy;
+        vec2 side = vec2(-dr.y, dr.x);
+        float along = dot(to, dr.xy), across = dot(to, side), d = abs(across);
+        float hw = dr.z * 0.35, k = b.z;
+        if(along < -hw * 2.0 || along > b.w + hw * 2.0 || d > dr.z * 3.5) continue;
+        // softly in at the muzzle, out past the far end
+        float ends = smoothstep(-hw, hw * 0.5, along) * smoothstep(b.w + hw, b.w - hw, along);
+        float sgn = across < 0.0 ? -1.0 : 1.0;
+        // the front, thrown out from the beam: fast at first, slowing; weaker as it goes
+        float ease = 1.0 - (1.0 - k) * (1.0 - k) * (1.0 - k);
+        float r = hw + dr.z * 2.2 * ease;
+        float width = 3.0 + dr.z * 0.12;
+        float x = (d - r) / width;
+        float fade = (1.0 - k) * (1.0 - k);
+        float bump = -x * exp(-x * x) * 1.6;
+        push += side * sgn * bump * (2.0 + dr.z * 0.05) * fade * ends;
+        // shimmer close to the beam: waves running out along it
+        float near = exp(-pow(d / (hw * 2.2), 2.0)) * (1.0 - k * 0.7);
+        float wob = sin(along * 0.19 - u_time * 14.0 + across * 0.3) * 0.6 + sin(along * 0.07 + u_time * 9.0) * 0.4;
+        push += side * wob * near * (0.8 + dr.z * 0.02) * ends;
     }
     return uv - push * u_shotWave / u_resolution;
 }
@@ -538,6 +573,7 @@ void main(){    vec2 uv = v_texCoords;
     float shockLit = 0.0;
     if(u_shock > 0.001) uv = blastWarp(uv, uv * u_resolution + u_campos, shockLit);
     if(u_shotWave > 0.001) uv = shotWarp(uv, uv * u_resolution + u_campos);
+    if(u_shotWave > 0.001) uv = beamWarp(uv, uv * u_resolution + u_campos);
     float holeDark = 0.0;
     vec3 holeRing = vec3(0.0);
     if(u_chargeWarp > 0.001) uv = chargePull(uv, uv * u_resolution + u_campos, holeDark, holeRing);
