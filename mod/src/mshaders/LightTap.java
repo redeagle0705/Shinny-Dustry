@@ -255,7 +255,62 @@ public class LightTap extends LightRenderer{
         mergedSize = data.size;
     }
 
-    private static boolean seen(float[] d, int o, float cx, float cy, float hw, float hh){
+    /**
+     * Afterglow: the light of a shot or an effect does not go out the very frame its source is gone. The game drops a
+     * shot's light the moment the shot hits (it is at full strength until then), and the lights of some effects end
+     * while still bright - made stronger by "moving lights" they went out with a jump: the shot of a toxopid, a thorium
+     * reactor blowing up, a corvus beam ("the light stays and then suddenly vanishes"). Each moving light of the last
+     * frame that has no light like it near it now is kept a little longer, fading to nothing - quicker for small ones.
+     * Called once a frame, after all lights are in and before they are picked (Scene.pickLights).
+     */
+    public void afterglow(){
+        long frame = Core.graphics.getFrameId();
+        if(frame == glowFrame || !capture) return;
+        glowFrame = frame;
+        float[] d = data.items;
+        int n = data.size / stride;
+        // the lights of last frame that went: each becomes an afterglow
+        float[] p = prevShots.items;
+        for(int i = 0, m = prevShots.size / stride; i < m; i++){
+            int o = i * stride;
+            float px = p[o], py = p[o + 1], pr = p[o + 2], reach = Math.max(12f, pr * 0.5f);
+            boolean still = false;
+            for(int j = 0; j < n && !still; j++){
+                int q = j * stride;
+                if(d[q + 8] != shot) continue;
+                float dx = d[q] - px, dy = d[q + 1] - py;
+                if(dx * dx + dy * dy < reach * reach && Math.abs(d[q + 3] - p[o + 3]) + Math.abs(d[q + 4] - p[o + 4]) + Math.abs(d[q + 5] - p[o + 5]) < 0.5f) still = true;
+            }
+            if(still || glows.size / glowStride >= 256) continue;
+            glows.add(px, py, pr, p[o + 3]);
+            glows.add(p[o + 4], p[o + 5], p[o + 6], p[o + 7]);
+            glows.add(arc.util.Time.time, Math.min(6f + pr * 0.06f, 22f));
+        }
+        // this frame's own moving lights, for the next frame
+        prevShots.clear();
+        for(int j = 0; j < n; j++) if(d[j * stride + 8] == shot) prevShots.addAll(d, j * stride, stride);
+        // the afterglows: fading, then gone
+        float[] g = glows.items;
+        int w = 0;
+        for(int i = 0, m = glows.size / glowStride; i < m; i++){
+            int o = i * glowStride;
+            float k = (arc.util.Time.time - g[o + 8]) / g[o + 9];
+            if(k >= 1f || k < 0f) continue;
+            float left = (1f - k) * (1f - k);
+            data.add(g[o], g[o + 1], g[o + 2] * (1f - 0.3f * k));
+            data.add(g[o + 3], g[o + 4], g[o + 5], g[o + 6] * left);
+            data.add(g[o + 7], shot);
+            if(w != o) System.arraycopy(g, o, g, w, glowStride);
+            w += glowStride;
+        }
+        glows.size = w;
+    }
+
+    private final FloatSeq prevShots = new FloatSeq(), glows = new FloatSeq();
+    private static final int glowStride = 10;
+    private long glowFrame = -1;
+
+        private static boolean seen(float[] d, int o, float cx, float cy, float hw, float hh){
         float reach = d[o + 2] * 2.8f;
         return Math.abs(d[o] - cx) < hw + reach && Math.abs(d[o + 1] - cy) < hh + reach;
     }

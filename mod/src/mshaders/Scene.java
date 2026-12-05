@@ -2015,6 +2015,8 @@ public class Scene{
             cutThis.clear();
         }
         float cx = Core.camera.position.x, cy = Core.camera.position.y, hw = Core.camera.width / 2f, hh = Core.camera.height / 2f;
+        // lights of shots and effects that went out this frame fade instead (LightTap.afterglow)
+        if(!Core.settings.getBool("mshaders-test-noafterglow", false)) tap.afterglow();
         // more lights of the base and units in view than places for them: the units packed together as one light each
         {
             int limit = frameLights();

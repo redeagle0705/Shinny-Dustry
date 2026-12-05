@@ -222,7 +222,9 @@ vec2 beamWarp(vec2 uv, vec2 world){
         float bump = -x * exp(-x * x) * 1.6;
         push += side * sgn * bump * (2.0 + dr.z * 0.05) * fade * ends;
         // shimmer close to the beam: waves running out along it
-        float near = exp(-pow(d / (hw * 2.2), 2.0)) * (1.0 - k * 0.7);
+        // (thins out with the beam itself, which the game draws narrower as it ends, and is gone just before it - it was
+        // still a third as strong at the end and vanished with a jump)
+        float near = exp(-pow(d / (hw * 2.2), 2.0)) * (1.0 - k) * smoothstep(1.0, 0.8, k);
         float wob = sin(along * 0.19 - u_time * 14.0 + across * 0.3) * 0.6 + sin(along * 0.07 + u_time * 9.0) * 0.4;
         push += side * wob * near * (0.8 + dr.z * 0.02) * ends;
     }
