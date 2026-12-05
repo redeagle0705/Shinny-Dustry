@@ -204,8 +204,7 @@ class Preview{
                 shotFrame = -1;
                 return;
             }
-            // the scenes behind the menu switched off while their preview is shown: its little world goes
-            if(Vars.state.isMenu() && PreviewWorld.current != null && !MenuWorld.on()) MenuWorld.endPreview();
+            // (a preview's little world stays with the scenes behind the menu switched off: it needs only MenuWorld.usable)
             // as the setting stands now: the slider's own value and the switch it goes by
             boolean on = on(hovered) && on(switchKey);
             if(live()){

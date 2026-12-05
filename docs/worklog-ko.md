@@ -2330,3 +2330,10 @@ powershell -ExecutionPolicy Bypass -File tools\run-test.ps1 -Mods mshaders
   - 멈춘 장면: 57 → 66fps(cluster\e5). 제니스 300기 떼: 차이 없음(이미 swarm 예산이 처리).
 - 모습: 평균 밝기는 맞췄지만 등불마다 다른 색(주황·파랑 얼룩)과 등불 사이 어두운 틈이 묶음 안에서 섞여 평평해짐 — 픽셀 평균 차이 15.8/255. 자세히 보면 알아챔.
 - 결론: 기본 꺼짐(제작자 원칙: 그림 우선, 작은 속도 이득은 안 바꿈). 설정에서 켤 수 있음. 설명에 "조금 빨라지지만 색이 섞임" 적음.
+
+## 메인화면 돌아갈 때 렉 / 진짜 화면 끄면 설정 미리보기 안 됨 (2026-12-06)
+- 제작자: 게임하다 메인화면 가면 렉 → 검은 화면으로 있다가 메뉴로 간 뒤 0.5초쯤 두고 로딩.
+  - MenuWorld: 게임에서 메뉴로 돌아올 때(StateChangeEvent, from != menu, 모드 자신의 로드 아님) switching=true(검은 배경) + loadAfter = 지금+500ms. load()는 그 전엔 그냥 돌아감(Background가 매 프레임 다시 물음). 처음 켤 때·미리보기는 그대로 바로. 시험 키 mshaders-test-backdelay(ms). 로그 "menu scene loaded: X (N ms after the menu came back)".
+  - 확인(screenshots\menuback\t1): 메뉴로 간 직후 배경 검정, 664ms 뒤 장면 로드.
+- 제작자: 메인화면 진짜 화면 넣기를 끄면 설정 미리보기가 안 됨 → MenuWorld.preview가 on()(장면 설정)을 요구했고, Preview도 장면이 꺼지면 미리보기 세계를 바로 끝냈음. 미리보기는 usable()(배경 교체 성공)만 요구, showing()은 장면이 꺼져도 미리보기 중이면 참. 설정 닫으면 게임 기본 배경으로.
+  - 확인(screenshots\menuback\t2\cmp.png): 장면 끔 + 설정 창 + mshaders-lights 미리보기 → 패널에 실시간 작은 맵(저장 그림 아님), 닫으면 기본 배경.

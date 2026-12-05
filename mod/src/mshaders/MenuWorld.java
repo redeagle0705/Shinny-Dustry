@@ -218,6 +218,24 @@ class MenuWorld{
         return Core.settings.getBool(ShaderMod.menuWorldOn, true) && !failed;
     }
 
+    /**
+     * Whether the menu can show the mod's own worlds at all (its background is in place): a settings preview's little
+     * world needs only this, not the scenes - with "a real scene behind the menu" off the previews stood still
+     * (the maker: "with the menu scene off, the settings preview does not work").
+     */
+    static boolean usable(){
+        return !failed;
+    }
+
+    /**
+     * Back from a game: the scene is loaded only this long after the menu is up, black until then - loaded at once, it
+     * held up the first frames of the menu ("going back to the main menu lags a little: a black screen, then load
+     * it about 0.5 s after the menu is up").
+     */
+    static final long BACK_DELAY = 500;
+    /** Not before this (Time.millis); 0 for at once. */
+    private static long loadAfter, backAt;
+
     /** The mod's own loads (a scene, a preview's little world), which reset the world - and say so (StateChangeEvent). */
     private static boolean selfLoading;
 
@@ -232,7 +250,7 @@ class MenuWorld{
 
     /** Is the scene behind the menu shown now. */
     static boolean showing(){
-        return loaded && on() && Vars.state.isMenu() && !busy();
+        return loaded && (on() || PreviewWorld.current != null && usable()) && Vars.state.isMenu() && !busy();
     }
 
     /** The scene's time of day, 0 .. 100 from midnight; -1 for none. */
@@ -247,7 +265,7 @@ class MenuWorld{
      * the mod's own then). False if there is none to show.
      */
     static boolean preview(String key){
-        if(!on() || !Vars.state.isMenu() || busy()) return false;
+        if(!usable() || !Vars.state.isMenu() || busy()) return false;
         PreviewWorld.Group g = PreviewWorld.of(key);
         if(PreviewWorld.current == g && loaded) return true;
         selfLoading = true;
@@ -322,8 +340,15 @@ class MenuWorld{
                     PreviewWorld.current = null;
                     PreviewWorld.clearCursor();
                 }
+                // back from a game (not the start, not the mod's own loads): black, the scene a moment later
+                if(e.from != State.menu && !selfLoading && on() && !busy()){
+                    backAt = Time.millis();
+                    loadAfter = backAt + Core.settings.getInt("mshaders-test-backdelay", (int)BACK_DELAY);
+                    switching = true;
+                }
                 Core.app.post(MenuWorld::load);
             }else{
+                loadAfter = 0L;
                 dropGhosts();
                 loaded = false;
                 PreviewWorld.current = null;
@@ -595,6 +620,9 @@ class MenuWorld{
 
     private static void load(){
         if(!on() || !Vars.state.isMenu() || loaded || busy()) return;
+        // (back from a game: not yet - black meanwhile, see BACK_DELAY; asked again every frame by Background)
+        if(loadAfter != 0L && Time.millis() < loadAfter) return;
+        loadAfter = 0L;
         try{
             // the next scene that has its save; else the built-in map
             // (drawn as Tetris draws its pieces, a bag at a time: every scene once in a shuffled order, then a new bag -
@@ -693,7 +721,8 @@ class MenuWorld{
             heldTime = Time.time;
             heldGlobal = Time.globalTime;
             startTime = Time.globalTime;
-            Log.info("[mshaders] menu scene loaded: @", scene != null ? scene.file : mapName);
+            Log.info("[mshaders] menu scene loaded: @@", scene != null ? scene.file : mapName, backAt != 0L ? " (" + Time.timeSinceMillis(backAt) + " ms after the menu came back)" : "");
+            backAt = 0L;
         }catch(Throwable t){
             loaded = false;
             if(scene != null && scene.sector != null){
