@@ -99,7 +99,8 @@ public class ShadowFx{
 
     /** Binds the lamps' light to texture unit 2 and tells the shader how strongly it fills in the sun shadows. */
     private void applyFill(Shader s){
-        boolean filled = fill != null && !fill.isDisposed();
+        // (test key mshaders-test-nofill: the sun shadow not thinned by lamp light)
+        boolean filled = fill != null && !fill.isDisposed() && !Core.settings.getBool("mshaders-test-nofill", false);
         if(filled) fill.bind(2);
         if(s.hasUniform("u_fill")) s.setUniformi("u_fill", 2);
         if(s.hasUniform("u_filled")) s.setUniformf("u_filled", filled ? 1f : 0f);

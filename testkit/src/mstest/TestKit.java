@@ -756,6 +756,24 @@ public class TestKit extends Mod{
                     for(int i = 0; i < n && type != null; i++) type.spawn(Vars.state.rules.defaultTeam, ax + (i % 5) * 12f - 24f, ay + (i / 5) * 12f - 12f);
                     line("  army: " + n + " " + a[0] + " for " + Vars.state.rules.defaultTeam + " at " + (int)(camX / 8) + "," + (int)(camY / 8));
                 }
+                case "shotfx", "chargefx" -> {
+                    // shotfx=DIR@BIG@K: a big shot (ShotFx) held at the first test lamp, firing towards DIR degrees, BIG 0..1, the share K of its life gone
+                    // chargefx=DIR@C@REACH[@HOLE]: a charge held there, C 0..1 full, HOLE 0..1 a black hole (corvus); "off" for either: none
+                    try{
+                        Class<?> c = Class.forName("mshaders.ShotFx", true, Vars.mods.mainLoader());
+                        var field = c.getDeclaredField(k.equals("shotfx") ? "hold" : "holdCharge");
+                        field.setAccessible(true);
+                        if(v.equals("off") || lampPos == null) field.set(null, null);
+                        else{
+                            String[] p = v.split("@");
+                            float d = Float.parseFloat(p[0]), b = Float.parseFloat(p[1]), q = p.length > 2 ? Float.parseFloat(p[2]) : (k.equals("shotfx") ? 0.2f : 24f);
+                            field.set(null, k.equals("shotfx") ? new float[]{lampPos[0], lampPos[1], d, b, q} : new float[]{lampPos[0], lampPos[1], d, b, q, p.length > 3 ? Float.parseFloat(p[3]) : 0f});
+                        }
+                        line("  " + k + " " + v + (lampPos == null ? " (no test lamp: blocks=true first)" : ""));
+                    }catch(Throwable e){
+                        line("  " + k + ": " + e);
+                    }
+                }
                 case "unitcap" -> {
                     // unitcap=N: the team unit limit (per type) set to N, not counting cores (big armies: type.spawn checks no limit, but units over it are removed)
                     Vars.state.rules.unitCapVariable = false;

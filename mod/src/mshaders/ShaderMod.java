@@ -31,6 +31,7 @@ public class ShaderMod extends Mod{
     statusesOn = "mshaders-statuses", statusesStrength = "mshaders-statuses-strength",
     pulsesOn = "mshaders-pulses", pulsesWave = "mshaders-pulses-wave", pulsesHaze = "mshaders-pulses-haze",
     lightningMode = "mshaders-lightning", lightningFlash = "mshaders-lightning-flash", burnMode = "mshaders-burning",
+    shotsOn = "mshaders-shots", shotsFlash = "mshaders-shots-flash", shotsGlow = "mshaders-shots-glow", shotsWave = "mshaders-shots-wave", shotsCharge = "mshaders-shots-charge",
     blastsOn = "mshaders-blasts", blastsShock = "mshaders-blasts-shock", blastsFlash = "mshaders-blasts-flash", blastsScorch = "mshaders-blasts-scorch", blastsScorchTime = "mshaders-blasts-scorch-time", blastsDust = "mshaders-blasts-dust", sunAngle = "mshaders-sun-angle",
     lightsOn = "mshaders-lights", lightsStrength = "mshaders-lights-strength", darkDepth = "mshaders-dark-depth", lightsColor = "mshaders-lights-color", lightsMoving = "mshaders-lights-moving", lightsMax = "mshaders-lights-max", lightsDetail = "mshaders-lights-detail", lightsAir = "mshaders-lights-air", lampHeight = "mshaders-lamp-height", lightsShots = "mshaders-lights-shots", shotShadows = "mshaders-shot-shadows", lightsGround = "mshaders-lights-ground", lightsUnits = "mshaders-lights-units", lightsUnitsDepth = "mshaders-lights-units-depth",
     // found, not listed: the slider appears once a thorium reactor has blown up in view (LightTap.reactorBoost)
@@ -98,6 +99,7 @@ public class ShaderMod extends Mod{
             powerOn, true, powerStrength, 100, factoriesOn, true,
             lightningMode, 1, lightningFlash, 100, burnMode, 1,
             fireOn, true, menuWorldOn, true, menuOwnSectors, true,
+            shotsOn, true, shotsFlash, 100, shotsGlow, 100, shotsWave, 100, shotsCharge, 100,
             blastsOn, true, blastsShock, 100, blastsFlash, 100, blastsScorch, 100, blastsScorchTime, 5, blastsDust, 100,
             motionOn, false, motionFast, true, motionStrength, 100,
             glassOn, true, glassStrength, 100,
@@ -159,6 +161,7 @@ public class ShaderMod extends Mod{
         Preview.init();
         try{
             Log.info("[mshaders] explosion effects with a shock wave: @", Blasts.install());
+            Log.info("[mshaders] big shots with a flash and a blast front: @", ShotFx.install());
             Log.info("[mshaders] smoke effects with a shadow: @", SmokeShadows.install());
             Log.info("[mshaders] lightning drawn by the mod: @", Sparks.install());
             Log.info("[mshaders] fire effects drawn by the mod: @", Burns.install());
@@ -332,6 +335,13 @@ public class ShaderMod extends Mod{
             f.slider(blastsDust, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
             f.slider(blastsScorch, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
             f.slider(blastsScorchTime, 5, 1, 60, 1, i -> Core.bundle.format("mshaders.seconds", i));
+
+            f.section("shots");
+            f.check(shotsOn, true);
+            f.slider(shotsFlash, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
+            f.slider(shotsGlow, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
+            f.slider(shotsWave, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
+            f.slider(shotsCharge, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
 
             // particles: each kind as the game draws it, the game's with ours over it, or ours alone
             f.section("particles");
@@ -518,7 +528,7 @@ public class ShaderMod extends Mod{
      */
     static final String[] mainSwitches = {liquidsOn, waterOn, iceOn, floorsOn, reflectOn, shadowOn, lightsOn, glintOn, normalsOn,
         boostersOn, shieldsOn, pulsesOn, statusesOn, orePeekOn, weatherOn, wetOn, cloudsOn, heatOn, beamsOn, fireOn, menuWorldOn,
-        hitHeatOn, tracksOn, wakesOn, dayCampaign, dayOwn, smokeShadowsOn, powerOn, factoriesOn, blastsOn, motionOn, glassOn, postOn,
+        hitHeatOn, tracksOn, wakesOn, dayCampaign, dayOwn, smokeShadowsOn, powerOn, factoriesOn, blastsOn, shotsOn, motionOn, glassOn, postOn,
         lightsUnits, shotShadows, lightFromUnits, lightFromCores};
 
     /**
@@ -581,7 +591,7 @@ public class ShaderMod extends Mod{
             }
             case "mobile" -> {
                 for(String key : new String[]{liquidsOn, waterOn, iceOn, floorsOn, reflectOn, glintOn, normalsOn, heatOn, boostersOn,
-                    shieldsOn, tracksOn, wakesOn, smokeShadowsOn, blastsOn, motionOn, postOn, shadowOn, lightsOn, lightsUnits, lightFromUnits,
+                    shieldsOn, tracksOn, wakesOn, smokeShadowsOn, blastsOn, shotsOn, motionOn, postOn, shadowOn, lightsOn, lightsUnits, lightFromUnits,
                     weatherOn, wetOn, cloudsOn, dayCampaign, dayOwn, menuWorldOn}){
                     s.put(key, false);
                 }

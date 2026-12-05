@@ -1189,7 +1189,7 @@ public class Scene{
         if(report){
             // only while the test kit is running: lets it write into its report what really happened this frame
             System.setProperty("mshaders.status", "mask " + (mask != null) + ", lights recorded " + (tap == null ? -1 : tap.data.size / LightTap.stride) + (tap == null ? "" : ", unit lights grouped " + tap.mergedFrom + " into " + tap.mergedInto + " (base lights in view " + tap.mergeSeen + ", of units " + tap.mergeUnitsSeen + ", room " + tap.mergeRoom + ")")
-                + ", unit shapes " + unitShades.drawn() + ", units shaded by map " + unitsShaded + ", ground lights " + (tap == null ? -1 : tap.ground.size / LightTap.groundStride) + ", glow field " + glowField.ready() + " (last made in " + glowField.lastMillis + " ms)"
+                + ", unit shapes " + unitShades.drawn() + ", big shots seen " + ShotFx.seenShots + " (charging frames " + ShotFx.seenCharges + ", by " + ShotFx.seenBy + ")" + ", units shaded by map " + unitsShaded + ", ground lights " + (tap == null ? -1 : tap.ground.size / LightTap.groundStride) + ", glow field " + glowField.ready() + " (last made in " + glowField.lastMillis + " ms)"
                 + ", lights drawn " + (lit ? lightCount : 0) + " (squares " + squaresDrawn + ", most " + squareMost + ", split " + squaresSplit + ", full " + squaresFull + ")" + ", light pass " + lightReady + ", game lighting drawn here " + gameLit + ", glint " + glintReady + ", reflection image " + (reflection() != null) + ", motion " + (wantMotion ? motion.drawn() + " stroke(s) last frame" : "off"));
         }
         // motion blur: the world picture smeared along the way things move on the screen, before the last step (the
@@ -2184,6 +2184,7 @@ public class Scene{
         if(s.hasUniform("u_sunDir")) s.setUniformf("u_sunDir", ShaderMod.sunX(), ShaderMod.sunY());
         setCamera(s);
         Blasts.apply(s);
+        ShotFx.apply(s);
         Pulses.apply(s);
         HeatHaze.apply(s);
         Daytime.apply(s);

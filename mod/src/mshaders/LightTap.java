@@ -304,7 +304,7 @@ public class LightTap extends LightRenderer{
      * under it - off the ground: a little below the body (UnitShades.lift), as a share of the height a unit in full
      * flight hangs at.
      */
-    private static float upOf(Unit unit){
+    static float upOf(Unit unit){
         return unit instanceof Legsc legged && legged.legs().length > 0 ? Math.max(UnitShades.lift(unit.type, unit.hitSize) - 3f, 1f) / Scene.airLevel
             : unit.isFlying() ? Mathf.clamp(unit.elevation) : 0f;
     }

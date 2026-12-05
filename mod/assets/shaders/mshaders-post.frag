@@ -63,6 +63,12 @@ uniform vec4 u_heats[24];      // hot things in view: x, y in world units, how f
 uniform float u_heat;          // strength of the heat haze, 0 = none
 uniform float u_shock;         // strength of the shock waves, 0 = none
 uniform float u_flash;         // strength of the flashes of explosions, 0 = none
+uniform vec4 u_shots[16];      // big shots of late (ShotFx.java): x, y of the muzzle in world units, age in ticks, how far the front runs (0 = not in use)
+uniform vec4 u_shotDirs[16];   // their direction (cos, sin), how big (0 .. 1), how long the front lives in ticks
+uniform float u_shotWave;      // strength of the bend at the front of a shot, 0 = none
+uniform vec4 u_charges[8];     // shots being charged in view: x, y, charge (0 .. 1), reach in world units (0 = not in use)
+uniform float u_chargeWarp;    // strength of the pull round a charge, 0 = none
+uniform vec4 u_chargeHoles[8]; // the same charges as black holes (corvus): radius of the dark heart in world units (0 = not one), colour
 uniform float u_spare;         // 0 = every colour gets the saturation and contrast above, 1 = colours that are vivid already are spared (set on Erekir only)
 uniform float u_cloud;         // how much the clouds seen from high up show (Clouds.java): 0 at a working zoom, up to 1 zoomed all the way out
 uniform float u_cloudCover;    // how much of the sky they cover, 0 .. 1 (more in rain or snow)
@@ -159,6 +165,69 @@ vec2 blastWarp(vec2 uv, vec2 world, out float lit){
     }
     lit = min(lit, 1.0) * u_shock;
     return uv - push * u_shock / u_resolution;
+}
+
+// The front of a big shot (ShotFx.java): like the shock wave of an explosion, but only ahead of the muzzle - an arc
+// widest straight ahead, gone at the sides - smaller and quicker.
+vec2 shotWarp(vec2 uv, vec2 world){
+    vec2 push = vec2(0.0);
+    for(int i = 0; i < 16; i++){
+        vec4 b = u_shots[i];
+        if(b.w < 0.5) continue;
+        vec4 dr = u_shotDirs[i];
+        float k = b.z / dr.w;
+        if(k >= 1.0) continue;
+        vec2 to = world - b.xy;
+        float d = length(to);
+        float ahead = dot(to / max(d, 0.001), dr.xy);
+        float arc = smoothstep(0.30, 0.85, ahead);
+        if(arc <= 0.0) continue;
+        float r = 3.0 + b.w * (1.0 - (1.0 - k) * (1.0 - k) * (1.0 - k));
+        float width = 1.5 + b.w * 0.08;
+        float x = (d - r) / width;
+        if(abs(x) > 3.0) continue;
+        float fade = (1.0 - k) * (1.0 - k);
+        float bump = -x * exp(-x * x) * 1.6;
+        push += to / max(d, 0.001) * bump * (0.8 + 2.2 * dr.z) * fade * arc;
+    }
+    return uv - push * u_shotWave / u_resolution;
+}
+
+// A shot being charged: the space round the muzzle is drawn in towards it (the picture read from further out), more as
+// the charge fills, with a slow swirl.
+vec2 chargePull(vec2 uv, vec2 world, out float dark, out vec3 ring){
+    vec2 push = vec2(0.0);
+    dark = 0.0;
+    ring = vec3(0.0);
+    for(int i = 0; i < 8; i++){
+        vec4 c = u_charges[i];
+        if(c.w < 0.5) continue;
+        vec2 to = world - c.xy;
+        float d = length(to);
+        float q = d / c.w;
+        if(q > 2.5) continue;
+        float g = q * exp(-q * q) * c.z * (1.0 + 1.5 * c.z);
+        vec2 out_ = to / max(d, 0.001);
+        // (outwards: read from further out, so what is round it looks drawn in; and a little round, as if swirling)
+        push += (out_ + vec2(-out_.y, out_.x) * 0.2) * g * (1.0 + c.w * 0.05);
+        // A black hole (a long charge): the picture round it read from much further out the nearer it is - the light
+        // bent round it - and twisted round it, more near it; dark inside its heart, with a thin bright ring at its edge.
+        vec4 hole = u_chargeHoles[i];
+        float rh = hole.x;
+        if(rh > 0.05){
+            float near = smoothstep(c.w * 2.2, c.w * 0.8, d);
+            float bend = rh * rh * 0.8 / max(d, rh * 0.7);
+            float twist = 1.4 * rh / max(d, rh * 0.8) * near;
+            vec2 side = vec2(-out_.y, out_.x);
+            push += (out_ * bend * near + side * d * sin(twist) * 0.9) * c.z;
+            dark = max(dark, 1.0 - smoothstep(rh * 0.75, rh * 1.05, d));
+            float edge = (d - rh * 1.08) / max(rh * 0.07, 0.4);
+            ring += hole.yzw * exp(-edge * edge) * 0.9 * c.z;
+        }
+    }
+    dark *= u_chargeWarp;
+    ring *= u_chargeWarp;
+    return uv + push * u_chargeWarp / u_resolution;
 }
 
 // Heat haze: the air over hot things (smelters, generators, reactors, turrets that have just fired; HeatHaze.java)
@@ -467,7 +536,12 @@ void main(){    vec2 uv = v_texCoords;
     if(u_heat > 0.001) uv = heatWarp(uv, uv * u_resolution + u_campos);
     float shockLit = 0.0;
     if(u_shock > 0.001) uv = blastWarp(uv, uv * u_resolution + u_campos, shockLit);
+    if(u_shotWave > 0.001) uv = shotWarp(uv, uv * u_resolution + u_campos);
+    float holeDark = 0.0;
+    vec3 holeRing = vec3(0.0);
+    if(u_chargeWarp > 0.001) uv = chargePull(uv, uv * u_resolution + u_campos, holeDark, holeRing);
     vec3 color = texture2D(u_texture, uv).rgb;
+    color = color * (1.0 - holeDark) + holeRing;
     vec2 world = uv * u_resolution + u_campos;
     // How bright drops of rain and running water show: by day the sun; at night they still catch the moon (not less
     // than this) and shine where a lamp lights them - by night they were all but gone ("at night the drops hardly show")
