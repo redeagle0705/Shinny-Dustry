@@ -261,6 +261,11 @@ public class TestKit extends Mod{
     int joinX, joinY;
     long fpsStart, shotStart, lastFx, runStart = Time.millis();
     String pendingDialog, pendingPreview, pendingFold;
+    float pdEvery, lastPd;
+    /** powerall=true: every building runs as if fully powered (a segment needs power to shoot down shots). */
+    boolean powerAll;
+    final arc.struct.IntSet poweredPd = new arc.struct.IntSet();
+    int pdShots;
 
     void fold(String v){
         String title = Core.bundle.get("setting.mshaders-section-" + v + ".name", v);
@@ -603,6 +608,25 @@ public class TestKit extends Mod{
             }
             profiler.reset();
         }
+        // pdfx=N: every N ticks a point defence shoots down a shot, as PointDefenseTurret does it (beam, hit, spark):
+        // from left of the view centre at a target up and to the right, turning round
+        if(powerAll) for(var b : mindustry.gen.Groups.build){
+            // (a sandbox power source next to each point defence: the power graph sets the status anew every frame)
+            if(b instanceof mindustry.world.blocks.defense.turrets.PointDefenseTurret.PointDefenseBuild pd && !poweredPd.contains(pd.pos())){
+                poweredPd.add(pd.pos());
+                put(pd.tileX(), pd.tileY() - 1, Blocks.powerSource, pd.team);
+            }
+            if(b instanceof mindustry.world.blocks.defense.turrets.PointDefenseTurret.PointDefenseBuild p && Core.graphics.getFrameId() % 120 == 0)
+                Log.info("[mstest] segment at @,@: efficiency @, enabled @, target @, enemy bullets @", p.tileX(), p.tileY(), p.efficiency, p.enabled, p.target, mindustry.gen.Groups.bullet.count(bb -> bb.team != p.team));
+        }
+        if(pdEvery > 0f && Time.time - lastPd >= pdEvery){
+            lastPd = Time.time;
+            float sx = camX - 60f, sy = camY - 20f, ang = 20f + (pdShots++ % 5) * 12f;
+            var target = new arc.math.geom.Vec2(sx + Angles.trnsx(ang, 110f), sy + Angles.trnsy(ang, 110f));
+            Fx.pointBeam.at(sx, sy, ang, Color.white, target);
+            Fx.pointHit.at(target.x, target.y, Color.white);
+            Fx.sparkShoot.at(sx, sy, ang, Color.white);
+        }
         if(fx && Time.timeSinceMillis(lastFx) >= 200){
             lastFx = Time.millis();
             // glowing effects inside the bloom layer range, to compare bloom strengths
@@ -733,6 +757,8 @@ public class TestKit extends Mod{
             switch(k){
                 case "ui" -> Vars.disableUI = !Boolean.parseBoolean(v);
                 case "fx" -> fx = Boolean.parseBoolean(v);
+                case "pdfx" -> pdEvery = Float.parseFloat(v);
+                case "powerall" -> powerAll = Boolean.parseBoolean(v);
                 case "lamp" -> lamp = Boolean.parseBoolean(v);
                 case "fps" -> fpsShot = Boolean.parseBoolean(v);
                 case "gl" -> {
@@ -1842,6 +1868,7 @@ public class TestKit extends Mod{
                 case "turretlist" -> listTurrets();
                 case "weaponlist" -> listWeapons();
                 case "bulletinfo" -> bulletInfo(v);
+                case "pdlist" -> pointDefenceList();
                 case "unitcolors" -> unitColors();
                 case "zoom" -> {
                     // closer than the game lets a player go (for looking at single pixels of a sprite)
@@ -3367,6 +3394,24 @@ public class TestKit extends Mod{
             }
             if(unit != null) unitOut(unit, "  ", 0);
             if(block == null && unit == null) line("  no block or unit " + name);
+        }
+    }
+
+    /** pdlist=true: every point-defence block and unit weapon (shoot down bullets), with the effects they draw. */
+    void pointDefenceList(){
+        for(var b : Vars.content.blocks()){
+            if(b instanceof mindustry.world.blocks.defense.turrets.PointDefenseTurret p)
+                line("  block " + p.name + ": range " + p.range + " reload " + p.reload + " bulletDamage " + p.bulletDamage + " color " + p.color + " beam " + fxName(p.beamEffect) + " hit " + fxName(p.hitEffect) + " shoot " + fxName(p.shootEffect) + " sound " + p.shootSound);
+        }
+        for(var u : Vars.content.units()){
+            for(var w : u.weapons){
+                if(w instanceof mindustry.type.weapons.PointDefenseWeapon p)
+                    line("  unit " + u.name + " weapon " + p.name + ": reload " + p.reload + " bullet dmg " + p.bullet.damage + " color " + p.color + " beam " + fxName(p.beamEffect) + " hit " + fxName(p.bullet.hitEffect) + " shoot " + fxName(p.bullet.shootEffect) + " range " + p.bullet.range);
+                else if(w instanceof mindustry.type.weapons.PointDefenseBulletWeapon p)
+                    line("  unit " + u.name + " weapon " + p.name + " (bullet pd): reload " + p.reload + " hit " + fxName(p.bullet.hitEffect) + " despawn " + fxName(p.bullet.despawnEffect));
+                else if(w instanceof mindustry.type.weapons.RepairBeamWeapon) {}
+            }
+            for(var a : u.abilities) if(a.getClass().getSimpleName().toLowerCase().contains("point") || a.getClass().getSimpleName().contains("Field")) line("  unit " + u.name + " ability " + a.getClass().getSimpleName());
         }
     }
 
