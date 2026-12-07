@@ -262,6 +262,9 @@ public class TestKit extends Mod{
     long fpsStart, shotStart, lastFx, runStart = Time.millis();
     String pendingDialog, pendingPreview, pendingFold;
     float pdEvery, lastPd;
+    /** hurt=a+b: units of ours kept at a quarter of their health (to be mended on and on); hurtblocks: our buildings too. */
+    final arc.struct.Seq<mindustry.gen.Unit> hurtUnits = new arc.struct.Seq<>();
+    boolean hurtBlocks;
     /** powerall=true: every building runs as if fully powered (a segment needs power to shoot down shots). */
     boolean powerAll;
     final arc.struct.IntSet poweredPd = new arc.struct.IntSet();
@@ -632,13 +635,18 @@ public class TestKit extends Mod{
         // from left of the view centre at a target up and to the right, turning round
         if(powerAll) for(var b : mindustry.gen.Groups.build){
             // (a sandbox power source next to each point defence: the power graph sets the status anew every frame)
-            if(b instanceof mindustry.world.blocks.defense.turrets.PointDefenseTurret.PointDefenseBuild pd && !poweredPd.contains(pd.pos())){
-                poweredPd.add(pd.pos());
-                put(pd.tileX(), pd.tileY() - 1, Blocks.powerSource, pd.team);
+            // (and next to anything else that runs on power: repair turrets...)
+            if((b instanceof mindustry.world.blocks.defense.turrets.PointDefenseTurret.PointDefenseBuild || b.block.consumesPower && b.block != Blocks.powerSource) && !poweredPd.contains(b.pos())){
+                poweredPd.add(b.pos());
+                int below = b.tileY() - b.block.size / 2 - 1;
+                var t = Vars.world.tile(b.tileX(), below);
+                if(t != null && t.build == null) put(b.tileX(), below, Blocks.powerSource, b.team);
             }
             if(b instanceof mindustry.world.blocks.defense.turrets.PointDefenseTurret.PointDefenseBuild p && Core.graphics.getFrameId() % 120 == 0)
                 Log.info("[mstest] segment at @,@: efficiency @, enabled @, target @, enemy bullets @", p.tileX(), p.tileY(), p.efficiency, p.enabled, p.target, mindustry.gen.Groups.bullet.count(bb -> bb.team != p.team));
         }
+        hurtUnits.each(u -> { if(u.isValid()){ u.health = Math.min(u.health, u.maxHealth * 0.25f); u.vel.setZero(); } });
+        if(hurtBlocks) mindustry.gen.Groups.build.each(b -> { if(b.team == Vars.player.team() && !(b instanceof mindustry.world.blocks.storage.CoreBlock.CoreBuild) && !(b instanceof mindustry.world.blocks.units.RepairTurret.RepairPointBuild)) b.health = Math.min(b.health, b.maxHealth * 0.3f); });
         if(pdEvery > 0f && Time.time - lastPd >= pdEvery){
             lastPd = Time.time;
             float sx = camX - 60f, sy = camY - 20f, ang = 20f + (pdShots++ % 5) * 12f;
@@ -778,6 +786,26 @@ public class TestKit extends Mod{
                 case "ui" -> Vars.disableUI = !Boolean.parseBoolean(v);
                 case "fx" -> fx = Boolean.parseBoolean(v);
                 case "pdfx" -> pdEvery = Float.parseFloat(v);
+                case "hurt" -> {
+                    String[] names = v.split("[+]");
+                    for(int i = 0; i < names.length; i++){
+                        var type = Vars.content.unit(names[i]);
+                        if(type == null){ line("  no unit " + names[i]); continue; }
+                        float ux = camX - 30f + i * 26f, uy = camY - 34f + (i % 2) * 16f;
+                        var u = type.spawn(Vars.player.team(), ux, uy);
+                        u.health = u.maxHealth * 0.25f;
+                        hurtUnits.add(u);
+                        line("  hurt " + names[i] + " at " + (int)ux + "," + (int)uy);
+                    }
+                }
+                case "hurtblocks" -> hurtBlocks = Boolean.parseBoolean(v);
+                case "repairlist" -> {
+                    // who heals with a beam: blocks (repair point / turret) and unit weapons (RepairBeamWeapon)
+                    var out = new StringBuilder();
+                    for(var b : Vars.content.blocks()) if(b instanceof mindustry.world.blocks.units.RepairTurret r) out.append(r.name).append(" (len ").append(r.length).append(" range ").append(r.repairRadius).append(" width ").append(r.beamWidth).append(" color ").append(r.laserColor).append("), ");
+                    for(var u : Vars.content.units()) u.weapons.each(w -> { if(w instanceof mindustry.type.weapons.RepairBeamWeapon r) out.append(u.name).append("/").append(w.name).append(" (x ").append(w.x).append(" y ").append(w.y).append(" shootY ").append(w.shootY).append(" width ").append(r.beamWidth).append(" color ").append(r.laserColor).append(" heal ").append(r.healColor).append("), "); });
+                    line("  repair beams: " + out);
+                }
                 case "bulletsizes" -> {
                     // every turret's and unit's drawn shot: width x height (which are big enough to show cut in two)
                     var out = new StringBuilder();
