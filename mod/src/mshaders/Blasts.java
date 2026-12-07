@@ -112,7 +112,130 @@ public class Blasts{
         }
     }
 
+    /**
+     * Missiles that are units (scathe's, disrupt's, quell's...): they burst by dying, their blast a shot fired on death.
+     * The game draws that burst small or not at all - a scathe missile as a massiveExplosion and seven more where its
+     * pieces land (each a small wave, and together taken for a crowd and made fainter), a disrupt missile with nothing
+     * (Fx.none) - so the mod saw no explosion there, or eight small ones. The maker passed on: "the after-blast of big
+     * missiles - scathe's, disrupt's - should be bigger". Here the death of such a unit is one explosion as wide as its
+     * blast, and the small ones the game draws in it a moment after are left out (missileBig).
+     * How far the wave of each kind of unit runs (0: not a missile), worked out once.
+     */
+    private static final ObjectFloatMap<mindustry.type.UnitType> missileReach = new ObjectFloatMap<>();
+    /** The missile blasts of late (x, y, Time.time, reach): explosions drawn inside one soon after are part of it. */
+    private static final int bigKept = 8;
+    private static final float[] bigX = new float[bigKept], bigY = new float[bigKept], bigAt = new float[bigKept], bigR = new float[bigKept];
+
+    /** How far the blast of a missile unit of that kind runs; 0 for a unit that is no missile. */
+    static float missileReach(mindustry.type.UnitType type){
+        float r = missileReach.get(type, -1f);
+        if(r >= 0f) return r;
+        // (missiles only: a crawler too blows itself up with a blast fired on death, and every crawler of a wave had
+        // become a missile's burst, swallowing the explosions around it - found in review)
+        if(!(type instanceof mindustry.type.unit.MissileUnitType)){
+            missileReach.put(type, 0f);
+            return 0f;
+        }
+        float splash = 0f;
+        for(var w : type.weapons){
+            if(!w.shootOnDeath || w.bullet == null) continue;
+            splash = Math.max(splash, w.bullet.splashDamageRadius);
+            // (its pieces, which burst further out: as far as they fly, and their own blast)
+            var frag = w.bullet.fragBullet;
+            if(frag != null && frag.splashDamageRadius > 0f) splash = Math.max(splash, (frag.speed * frag.lifetime * 0.5f + frag.splashDamageRadius) * 0.8f);
+        }
+        // a blast wider than the damage it does (scathe's 65 -> 122, between a large titan shell and a core blowing up;
+        // disrupt's 25 -> 58, a little more than a unit's death - at 40 it hardly differed from what was there)
+        r = splash > 0f ? Mathf.clamp(splash * 1.6f + 18f, 24f, 200f) * Core.settings.getInt("mshaders-test-missilescale", 100) / 100f : 0f;
+        missileReach.put(type, r);
+        return r;
+    }
+
+    /**
+     * The missile units in flight, by id: where each was last seen and how far its blast runs. One that is gone burst
+     * there. (Watched like the shells: the game fires no event for a missile running out of time - UnitDestroyEvent
+     * never came for one in the tests.)
+     */
+    private static final IntMap<float[]> missiles = new IntMap<>();
+    /** The missile units themselves, by id: one that is gone but did not die (hidden by the fog on a client, taken into a payload) did not burst. */
+    private static final IntMap<mindustry.gen.Unit> missileUnits = new IntMap<>();
+    private static final IntSet seenMissiles = new IntSet();
+
+    private static void watchMissiles(){
+        if(Vars.state.isPaused()) return;
+        if(!Core.settings.getBool(ShaderMod.blastsOn, true) || Core.settings.getBool("mshaders-test-nomissileblast", false) || !Vars.state.isPlaying() && !MenuWorld.showing()){
+            missiles.clear();
+            missileUnits.clear();
+            return;
+        }
+        seenMissiles.clear();
+        for(mindustry.gen.Unit u : mindustry.gen.Groups.unit){
+            if(u.type == null) continue;
+            float far = missileReach(u.type);
+            if(far <= 0f) continue;
+            seenMissiles.add(u.id);
+            float[] at = missiles.get(u.id);
+            if(at == null) missiles.put(u.id, at = new float[3]);
+            missileUnits.put(u.id, u);
+            at[0] = u.x;
+            at[1] = u.y;
+            at[2] = far;
+        }
+        if(missiles.size == seenMissiles.size) return;
+        for(var it = missiles.entries().iterator(); it.hasNext();){
+            var entry = it.next();
+            if(seenMissiles.contains(entry.key)) continue;
+            float[] at = entry.value;
+            var unit = missileUnits.remove(entry.key);
+            if(unit != null && (unit.dead() || unit.health <= 0f)) missileBurst(entry.key, at[0], at[1], at[2]);
+            it.remove();
+        }
+    }
+
+    private static void missileBurst(int id, float x, float y, float far){
+        if(Core.settings.getBool("mshaders-test-missilelog", false)) Log.info("[mshaders] missile burst at @,@, reach @", (int)x, (int)y, far);
+        // (out of view: as for any other explosion, nothing - its wave is not seen)
+        Rect view = Core.camera.bounds(Tmp.r3);
+        if(!view.overlaps(x - far, y - far, far * 2f, far * 2f)) return;
+        // (into the slot of the oldest: in a heavy fight a burst still being kept went before its 45 ticks were up)
+        int slot = 0;
+        for(int i = 1; i < bigKept; i++) if(bigR[i] <= 0f && bigR[slot] > 0f || (bigR[i] > 0f) == (bigR[slot] > 0f) && bigAt[i] < bigAt[slot]) slot = i;
+        bigX[slot] = x;
+        bigY[slot] = y;
+        bigAt[slot] = Time.time;
+        bigR[slot] = far;
+        // The game draws the missile's own death (its explosion, the shot fired on death) in the frame it dies - drawn
+        // before this sees it gone (Trigger.update comes before the units are updated). Taken as explosions of their own,
+        // they made a second, smaller wave inside this one: taken back.
+        for(int i = 0; i < kept; i++){
+            if(blastId[i] == 0 || blastId[i] <= -100000 || blastR[i] >= far * 0.75f) continue;
+            float age = Time.time - blastAt[i];
+            if(age >= -1f && age <= 4f && Mathf.within(blastX[i], blastY[i], x, y, far * 1.1f)) blastId[i] = 0;
+        }
+        add(-100000 - id, x, y, Time.time, far);
+        // in the air or on the ground, it comes down where it bursts: a mark (none on water)
+        mark(x, y, Time.time, far);
+    }
+
+    /** Whether an explosion seen now at x, y reaching "far" is only a piece of a missile's blast taken already. */
+    private static boolean missileBig(float x, float y, float far){
+        for(int i = 0; i < bigKept; i++){
+            if(bigR[i] <= 0f) continue;
+            float age = Time.time - bigAt[i];
+            if(age < -1f || age > 45f) continue;
+            if(far < bigR[i] * 0.75f && Mathf.within(x, y, bigX[i], bigY[i], bigR[i] * 1.1f)) return true;
+        }
+        return false;
+    }
+
     public static int install(){
+        // a new world (a map, a save, a menu scene, a preview): the missiles of the one before are gone, they did not burst
+        Events.on(ResetEvent.class, e -> {
+            missiles.clear();
+            missileUnits.clear();
+            java.util.Arrays.fill(bigR, 0f);
+        });
+        Events.run(Trigger.update, Blasts::watchMissiles);
         Events.run(Trigger.update, Blasts::watchShells);
         Events.run(Trigger.draw, Blasts::flashes);
         Events.run(Trigger.draw, Blasts::scorches);
@@ -160,6 +283,8 @@ public class Blasts{
             for(var it = seenIds.entries().iterator(); it.hasNext();) if(Time.time - it.next().value > keep) it.remove();
         }
         seenIds.put(e.id, Time.time);
+        // (inside the blast of a missile just taken: part of it)
+        if(missileBig(e.x, e.y, far)) return;
         add(e.id, e.x, e.y, Time.time - e.time, far);
         if(marks) mark(e.x, e.y, Time.time - e.time, far);
     }

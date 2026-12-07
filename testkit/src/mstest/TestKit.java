@@ -1841,6 +1841,7 @@ public class TestKit extends Mod{
                 }
                 case "turretlist" -> listTurrets();
                 case "weaponlist" -> listWeapons();
+                case "bulletinfo" -> bulletInfo(v);
                 case "unitcolors" -> unitColors();
                 case "zoom" -> {
                     // closer than the game lets a player go (for looking at single pixels of a sprite)
@@ -3352,6 +3353,48 @@ public class TestKit extends Mod{
      * colour the game gives its light - to find the ones where the two do not go together. To be run without the shader
      * mod (it gives the bullet types Color objects of their own, and "default" is told here by the object).
      */
+    /** bulletinfo=a+b: for those blocks (turrets) and units, every shot they fire, down through frag shots and missile units: what each draws when it bursts. */
+    void bulletInfo(String v){
+        for(String name : v.split("[+]")){
+            var block = Vars.content.block(name);
+            var unit = Vars.content.unit(name);
+            if(block instanceof mindustry.world.blocks.defense.turrets.Turret t){
+                line("  block " + name + " (" + t.getClass().getSimpleName() + ")");
+                if(t instanceof mindustry.world.blocks.defense.turrets.ItemTurret it) for(var e : it.ammoTypes.entries()) bulletOut(e.value, "    ammo " + e.key.name + ": ", 0);
+                if(t instanceof mindustry.world.blocks.defense.turrets.PowerTurret pt) bulletOut(pt.shootType, "    shoot: ", 0);
+                if(t instanceof mindustry.world.blocks.defense.turrets.LiquidTurret lt) for(var e : lt.ammoTypes.entries()) bulletOut(e.value, "    liquid " + e.key.name + ": ", 0);
+                if(t instanceof mindustry.world.blocks.defense.turrets.ContinuousTurret ct) bulletOut(ct.shootType, "    shoot: ", 0);
+            }
+            if(unit != null) unitOut(unit, "  ", 0);
+            if(block == null && unit == null) line("  no block or unit " + name);
+        }
+    }
+
+    void unitOut(mindustry.type.UnitType unit, String pad, int depth){
+        line(pad + "unit " + unit.name + " (" + unit.getClass().getSimpleName() + ", health " + unit.health + ", lifetime " + unit.lifetime + ", death sound " + unit.deathSound + ", deathExplosionEffect " + fxName(unit.deathExplosionEffect) + ")");
+        for(var w : unit.weapons) bulletOut(w.bullet, pad + "  weapon " + w.name + (w.shootOnDeath ? " (on death)" : "") + ": ", depth);
+    }
+
+    String fxName(Object e){
+        if(e == null) return "null";
+        for(var field : mindustry.content.Fx.class.getFields()){
+            try{ if(field.get(null) == e) return "Fx." + field.getName(); }catch(Throwable ignored){}
+        }
+        return e.getClass().getSimpleName() + (e instanceof mindustry.entities.effect.MultiEffect m ? "[" + java.util.Arrays.stream(m.effects).map(this::fxName).collect(java.util.stream.Collectors.joining(",")) + "]" : e instanceof mindustry.entities.effect.WaveEffect w ? "(size " + w.sizeFrom + ".." + w.sizeTo + ", life " + w.lifetime + ")" : e instanceof mindustry.entities.effect.ExplosionEffect x ? "(wave " + x.waveRad + ", smoke " + x.smokeRad + ", sparks " + x.sparkRad + ", life " + x.lifetime + ")" : e instanceof mindustry.entities.Effect fx ? "(clip " + fx.clip + ", life " + fx.lifetime + ")" : "");
+    }
+
+    void bulletOut(mindustry.entities.bullet.BulletType b, String pad, int depth){
+        if(b == null || depth > 3) return;
+        line(pad + b.getClass().getSimpleName() + " dmg " + b.damage + " splash " + b.splashDamage + " r " + b.splashDamageRadius + " speed " + b.speed + " life " + b.lifetime
+            + " | hit " + fxName(b.hitEffect) + " | despawn " + fxName(b.despawnEffect) + " | shake " + b.hitShake + " | hitSound " + b.hitSound
+            + (b.lightRadius > 0 ? " | light " + b.lightRadius : ""));
+        String in = pad.replaceAll("[^ ].*", "") + "    ";
+        if(b.fragBullet != null) bulletOut(b.fragBullet, in + "frag x" + b.fragBullets + ": ", depth + 1);
+        if(b.intervalBullet != null) bulletOut(b.intervalBullet, in + "interval: ", depth + 1);
+        if(b.spawnUnit != null) unitOut(b.spawnUnit, in, depth + 1);
+        if(b.spawnBullets != null) for(var sb : b.spawnBullets) bulletOut(sb, in + "spawn: ", depth + 1);
+    }
+
     void listWeapons(){
         for(mindustry.type.UnitType type : Vars.content.units()){
             if(type.internal || type.minfo.mod != null) continue;

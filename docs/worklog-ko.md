@@ -2337,3 +2337,11 @@ powershell -ExecutionPolicy Bypass -File tools\run-test.ps1 -Mods mshaders
   - 확인(screenshots\menuback\t1): 메뉴로 간 직후 배경 검정, 664ms 뒤 장면 로드.
 - 제작자: 메인화면 진짜 화면 넣기를 끄면 설정 미리보기가 안 됨 → MenuWorld.preview가 on()(장면 설정)을 요구했고, Preview도 장면이 꺼지면 미리보기 세계를 바로 끝냈음. 미리보기는 usable()(배경 교체 성공)만 요구, showing()은 장면이 꺼져도 미리보기 중이면 참. 설정 닫으면 게임 기본 배경으로.
   - 확인(screenshots\menuback\t2\cmp.png): 장면 끔 + 설정 창 + mshaders-lights 미리보기 → 패널에 실시간 작은 맵(저장 그림 아님), 닫으면 기본 배경.
+
+## 스카대·디스럽트 미사일 후폭풍 (2026-12-08)
+- 디스코드 요청(제작자 확인: 스카대 터렛의 큰 미사일, 디스럽트 같은 미사일): 후폭풍 더 크게.
+- 조사(테스트킷 bulletinfo=블록+유닛: 쏘는 탄 전부, 파편·미사일 유닛까지 내려가며 터질 때 효과): 이 미사일들은 총알이 아니라 유닛(scathe-missile, disrupt-missile, quell-missile). 죽을 때 쏘는 탄(shootOnDeath)이 폭발 피해. 스카대 미사일은 죽을 때 Fx.massiveExplosion + 파편 7개가 각각 massiveExplosion(반경 40) → 모드에선 작은 파동 8개로 보였고, 한꺼번에라 Crowd가 군중으로 쳐서 더 약하게. 디스럽트 미사일은 deathExplosionEffect가 Fx.none(죽을 때 작은 dynamicExplosion만).
+- UnitDestroyEvent는 이 미사일들에 안 옴(시험에서 확인) → watchShells처럼 매 업데이트 미사일 유닛 위치를 기억, 없어지면 거기서 터진 것(watchMissiles → missileBurst): 폭발 하나(파동·섬광·먼지·그을음) 크기 = clamp(폭발 반경 ×1.6 + 18, 24, 200) → 스카대 122, 위상 200, 디스럽트·퀠 58. 그 안에서 45틱 안에 게임이 그리는 더 작은 폭발(파편 7개)은 건너뜀(missileBig).
+- 시험 키: mshaders-test-nomissileblast(예전), mshaders-test-missilescale(%), mshaders-test-missilelog. 시험 프로필에 mshaders-blasts가 꺼져 있었음 — 폭발 시험엔 mshaders-blasts=true 같이.
+- 리뷰(워크플로 3관점 + 반박 검증)로 확인된 5가지 고침: ① 크롤러도 죽을 때 쏘는 폭발이 있어 미사일로 잡힘 → MissileUnitType만 ② 안 죽고 사라진 유닛(클라이언트 안개, 수송) → 죽었을 때만(dead/health) ③ 맵·세이브·메뉴 장면 로드 때 예전 세계 미사일이 한꺼번에 터짐 → ResetEvent에서 비움 ④ 미사일이 죽는 프레임에 게임이 그린 자기 폭발이 따로 작은 파동으로 들어감(Trigger.update가 유닛 갱신보다 먼저) → 큰 폭발을 넣을 때 4틱 안의 더 작은 근처 폭발은 되돌림 ⑤ 큰 폭발 기억 8칸이 차례로 덮어써져 45틱 전에 밀림 → 가장 오래된 칸에. 확인 ring2.png(오른쪽 고친 뒤: 안쪽 작은 고리 없음), 크롤러 죽음엔 폭발 안 넣음.
+- 확인: screenshots\missile\ring.png(왼쪽 예전 / 오른쪽 새로, 이후 조용한 프레임과의 차이 = 파동 범위): 스카대 파동 약 두 배, 그을음 하나로. 디스럽트 12기 사격(swarm-cmp.png): 큰 폭발·먼지 고리, 화면 하얗게 안 됨. fps(3번씩) 예전 71/67/68 → 새로 65/69/60, 잡음 큼, 대략 1ms 안쪽.
