@@ -59,6 +59,7 @@ uniform vec4 u_hazes[8];       // overdrive projectors at work: x, y, range, how
 uniform vec4 u_hazeColors[8];
 uniform float u_haze;          // strength of their shimmer and glow, 0 = none
 uniform vec4 u_blasts[16];     // explosions of late: x, y in world units, age in ticks, how far the wave runs (0 = not in use)
+uniform float u_blastDims[16]; // how strong each of them is drawn (Crowd: a swarm's bursts each weaker)
 uniform vec4 u_heats[24];      // hot things in view: x, y in world units, how far the haze reaches, how hot (0 .. 1); reach 0 = not in use
 uniform float u_heat;          // strength of the heat haze, 0 = none
 uniform float u_shock;         // strength of the shock waves, 0 = none
@@ -72,7 +73,7 @@ uniform float u_waveDebug;     // test kit: the grid drawn over the picture (red
 vec3 waveSeen = vec3(0.0);
 uniform vec4 u_waveRect;       // where the grid lies: lower-left corner, size, world units (size 0 = no wave alive)
 uniform vec4 u_shots[16];      // big shots of late (ShotFx.java): x, y of the muzzle in world units, age in ticks, how far the front runs (0 = not in use)
-uniform vec4 u_shotDirs[16];   // their direction (cos, sin), how big (0 .. 1), how long the front lives in ticks
+uniform vec4 u_shotDirs[16];   // their direction (cos, sin), how strongly the front bends (0.8 .. 3, less in a crowd), how long the front lives in ticks
 uniform float u_shotWave;      // strength of the bend at the front of a shot, 0 = none
 uniform vec4 u_beams[4];       // heavy laser beams (corvus): x, y of the start, share of life gone, length (0 = not in use)
 uniform vec4 u_beamDirs[4];    // their direction (cos, sin), width
@@ -173,6 +174,7 @@ vec2 blastWarp(vec2 uv, vec2 world, out float lit){
     for(int i = 0; i < 16; i++){
         vec4 b = u_blasts[i];
         if(b.w < 0.5) continue;
+        float dim = u_blastDims[i];
         float life = 20.0 + b.w * 0.25;
         float k = b.z / life;
         if(k >= 1.0) continue;
@@ -182,7 +184,7 @@ vec2 blastWarp(vec2 uv, vec2 world, out float lit){
         float width = 2.5 + b.w * 0.10;
         float x = (d - r) / width;
         if(abs(x) > 3.0) continue;
-        float fade = (1.0 - k) * (1.0 - k);
+        float fade = (1.0 - k) * (1.0 - k) * dim;
         // a bump that pushes out ahead of the front and pulls in behind it
         float bump = -x * exp(-x * x) * 1.6;
         float amount = (1.5 + b.w * 0.05) * fade;
@@ -215,7 +217,8 @@ vec2 shotWarp(vec2 uv, vec2 world){
         if(abs(x) > 3.0) continue;
         float fade = (1.0 - k) * (1.0 - k);
         float bump = -x * exp(-x * x) * 1.6;
-        push += to / max(d, 0.001) * bump * (0.8 + 2.2 * dr.z) * fade * arc;
+        // (dr.z: how strongly, worked out in ShotFx.apply - the crowd now dims all of it, not only the part above 0.8)
+        push += to / max(d, 0.001) * bump * dr.z * fade * arc;
     }
     return uv - push * u_shotWave / u_resolution;
 }
@@ -327,9 +330,11 @@ float blastFlash(vec2 world){
         float life = 8.0 + b.w * 0.12;
         if(b.z >= life) continue;
         float k = b.z / life, left = (1.0 - k) * (1.0 - k);
-        float radius = b.w * 1.8 + 24.0;
+        float dim = u_blastDims[i];
+        // (in a crowd smaller and fainter, as the flash lights are - Blasts.flashes)
+        float radius = (b.w * 1.8 + 24.0) * (0.55 + 0.45 * dim);
         float d = length(world - b.xy) / radius;
-        f += left * (1.0 - smoothstep(0.0, 1.0, d)) * (1.0 - smoothstep(0.0, 1.0, d));
+        f += dim * left * (1.0 - smoothstep(0.0, 1.0, d)) * (1.0 - smoothstep(0.0, 1.0, d));
     }
     return min(f, 1.5);
 }

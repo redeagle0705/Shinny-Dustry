@@ -2345,3 +2345,11 @@ powershell -ExecutionPolicy Bypass -File tools\run-test.ps1 -Mods mshaders
 - 시험 키: mshaders-test-nomissileblast(예전), mshaders-test-missilescale(%), mshaders-test-missilelog. 시험 프로필에 mshaders-blasts가 꺼져 있었음 — 폭발 시험엔 mshaders-blasts=true 같이.
 - 리뷰(워크플로 3관점 + 반박 검증)로 확인된 5가지 고침: ① 크롤러도 죽을 때 쏘는 폭발이 있어 미사일로 잡힘 → MissileUnitType만 ② 안 죽고 사라진 유닛(클라이언트 안개, 수송) → 죽었을 때만(dead/health) ③ 맵·세이브·메뉴 장면 로드 때 예전 세계 미사일이 한꺼번에 터짐 → ResetEvent에서 비움 ④ 미사일이 죽는 프레임에 게임이 그린 자기 폭발이 따로 작은 파동으로 들어감(Trigger.update가 유닛 갱신보다 먼저) → 큰 폭발을 넣을 때 4틱 안의 더 작은 근처 폭발은 되돌림 ⑤ 큰 폭발 기억 8칸이 차례로 덮어써져 45틱 전에 밀림 → 가장 오래된 칸에. 확인 ring2.png(오른쪽 고친 뒤: 안쪽 작은 고리 없음), 크롤러 죽음엔 폭발 안 넣음.
 - 확인: screenshots\missile\ring.png(왼쪽 예전 / 오른쪽 새로, 이후 조용한 프레임과의 차이 = 파동 범위): 스카대 파동 약 두 배, 그을음 하나로. 디스럽트 12기 사격(swarm-cmp.png): 큰 폭발·먼지 고리, 화면 하얗게 안 됨. fps(3번씩) 예전 71/67/68 → 새로 65/69/60, 잡음 큼, 대략 1ms 안쪽.
+
+## 무리 흐림 빈틈: 폭발 섬광·충격파 고리·큰 사격 휨 (2026-12-08)
+- 제작자: 멈춘 폭발 시험 문제(test-kit time=+blast=가 파동 격자 켜면 안 보임)는 **알려진 문제로 남김** — 게임엔 영향 없음(실제 게임은 파동이 흐른 시간만큼 퍼지고, 일시정지면 그대로 멈춤), 시험 도구에서만.
+- 리뷰에 남았던 빈틈 고침: Crowd(떼로 터지면 하나하나 약하게)가 마지막 단계 셰이더엔 안 들어갔음.
+  - 폭발 섬광(blastFlash)·파동 격자 없을 때의 충격파 고리: 새 uniform u_blastDims[16](Blasts.blastDim) → 섬광은 세기 × dim, 반경 × (0.55 + 0.45·dim)(빛 쪽 Blasts.flashes와 같게), 고리는 fade × dim.
+  - 큰 사격 앞머리 휨(shotWarp): (0.8 + 2.2·크기 × dim)이라 0.8 바닥은 안 줄었음 → u_shotDirs.z = (0.8 + 2.2·크기) × dim 통째로.
+  - 시험 키 mshaders-test-nocrowdpost(예전).
+- 확인: 폭발 하나(blast=0:0:120:6, 멈춤)는 예전과 차이 3.3 — 예전끼리 두 번 찍은 차이 3.9보다 작음 = 그대로. 제니스 150기·디스럽트 24기(어두운 맵) 싸움: 화면 평균 밝기 거의 같음(142→142, 59→57). 이 장면들에선 눈에 띄는 차이 작음 — 크게 터지는 게 한꺼번에 아주 많을 때만 덜 번쩍임.

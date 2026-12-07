@@ -620,7 +620,9 @@ public class ShotFx{
             // (a ring all round: no direction)
             dirs[i * 4] = shotRing[i] ? 0f : Mathf.cosDeg(shotDir[i]);
             dirs[i * 4 + 1] = shotRing[i] ? 0f : Mathf.sinDeg(shotDir[i]);
-            dirs[i * 4 + 2] = shotS[i] * (shotRing[i] ? 1f : shotDim[i]);
+            // how strongly the front bends the picture: 0.8 for the smallest, 3 for the biggest, all of it weaker in a crowd
+            // (only the part above 0.8 was: a swarm of small shots still bent everything - found in review)
+            dirs[i * 4 + 2] = (0.8f + 2.2f * shotS[i]) * (shotRing[i] || Core.settings.getBool("mshaders-test-nocrowdpost", false) ? 1f : shotDim[i]);
             dirs[i * 4 + 3] = life;
         }
         System.arraycopy(charges, 0, chargeUniforms, 0, chargeCount * 4);

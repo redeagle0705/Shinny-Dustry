@@ -41,7 +41,7 @@ public class Blasts{
     private static final float[] blastDim = new float[kept];
     private static final Crowd crowd = new Crowd(40f);
     private static int next, tests;
-    private static final float[] uniforms = new float[kept * 4];
+    private static final float[] uniforms = new float[kept * 4], dims = new float[kept];
 
     /** How far the wave of each explosion runs, by the name of its effect in Fx; others named "...xplosion" get a third of how far they are drawn. */
     private static final ObjectFloatMap<String> reach = new ObjectFloatMap<>();
@@ -489,7 +489,9 @@ public class Blasts{
             uniforms[i * 4 + 1] = blastY[i];
             uniforms[i * 4 + 2] = age;
             uniforms[i * 4 + 3] = live ? far : 0f;
+            dims[i] = Core.settings.getBool("mshaders-test-nocrowdpost", false) ? 1f : blastDim[i];
         }
+        if(s.hasUniform("u_blastDims[0]") || s.hasUniform("u_blastDims")) s.setUniform1fv("u_blastDims", dims, 0, kept);
         if(s.hasUniform("u_shock")) s.setUniformf("u_shock", shock);
         if(s.hasUniform("u_flash")) s.setUniformf("u_flash", Core.settings.getBool(ShaderMod.blastsOn, true) ? ShaderMod.percent(ShaderMod.blastsFlash, 100) : 0f);
         if(s.hasUniform("u_blasts[0]") || s.hasUniform("u_blasts")) s.setUniform4fv("u_blasts", uniforms, 0, kept * 4);
