@@ -28,8 +28,10 @@ import mindustry.game.EventType.*;
 public class WaveField{
     /** The grid, cells across and up. */
     private static final int across = 512, up = 320;
-    /** How fast the wave runs, world units a tick (about the speed the old rings had in the middle of their run). */
-    private static final float speed = 3.4f;
+    /** How fast the wave runs, world units a tick (was 3.4 with damp 0.02: the maker found the air "pudding" - waves too slow and lingering about 2 s; now gone in about 0.75 s). */
+    private static final float speed = 5.5f;
+    /** How fast a wave dies down, a share a tick (the air settling back at half this). */
+    private static final float damp = 0.06f;
     /** How long after the last explosion the grid is kept running, ticks (the wave is long gone by then). */
     private static final float keep = 180f;
     /** At most this many steps in one frame (a long frame: the wave falls behind rather than everything stalling). */
@@ -254,6 +256,9 @@ public class WaveField{
 
         // how many steps: the wave may run at most half a cell a step (or the grid cannot hold it)
         float ticks = Vars.state.isPaused() ? 0f : Math.min(Time.delta, 4f);
+        // (test kit: other speeds and calming to compare)
+        float speed = Core.settings.getInt("mshaders-test-wavespeed", 0) > 0 ? Core.settings.getInt("mshaders-test-wavespeed", 0) / 10f : WaveField.speed;
+        float damp = Core.settings.getInt("mshaders-test-wavedamp", 0) > 0 ? Core.settings.getInt("mshaders-test-wavedamp", 0) / 1000f : WaveField.damp;
         float perTick = speed / (courant * cell);
         carry += ticks * perTick;
         int wanted = (int)carry;
@@ -276,7 +281,7 @@ public class WaveField{
         step.setUniformf("u_rect", originX, originY, cell);
         step.setUniformf("u_k", (speed / cell) * (speed / cell));
         step.setUniformf("u_dt", dt);
-        step.setUniformf("u_damp", 0.02f);
+        step.setUniformf("u_damp", damp);
         step.setUniform4fv("u_src", sources, 0, 16 * 4);
         for(int i = 0; i < steps; i++){
             step.bind();

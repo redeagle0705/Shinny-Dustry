@@ -10,6 +10,7 @@ import arc.util.*;
 import mindustry.*;
 import mindustry.content.*;
 import mindustry.entities.Effect.*;
+import mindustry.game.EventType.*;
 import mindustry.graphics.*;
 
 /**
@@ -38,11 +39,16 @@ public class Intercepts{
         try{
             Cons<EffectContainer> beam = Fx.pointBeam.renderer;
             Fx.pointBeam.renderer = e -> {
-                if(on() && e.data instanceof Position target) draw(e, target);
+                if(on() && e.data instanceof Position target){
+                    if(sliced(e)) slash(e, target);
+                    else draw(e, target);
+                }
                 else beam.get(e);
             };
             // (drawn as far out as the beam reaches: the game clips an effect by its place, the mount, at its clip distance)
             Fx.pointBeam.clip = Math.max(Fx.pointBeam.clip, 400f);
+            Events.run(Trigger.draw, Intercepts::drawSlices);
+            Events.on(ResetEvent.class, e -> slices = 0);
             return true;
         }catch(Throwable t){
             Log.err("[mshaders] the point defence beam is left as it is", t);
@@ -176,6 +182,152 @@ public class Intercepts{
         if(hitAge >= 0f && hitAge < 8f && Vars.renderer.lights instanceof LightTap tap){
             float fl = 1f - hitAge / 8f;
             tap.addAt(tx, ty, (26f + 14f * dim) * (0.7f + 0.3f * fl), tmp.set(Color.white).lerp(hot, 1f - fl), Mathf.clamp(fl * fl * 0.75f * dim), 0f);
+        }
+    }
+
+    // ---- the easter egg: now and then the shot is not shot down but cut in two, as with a sword in an anime ----
+
+    /** One interception in a thousand (the maker); once seen, a switch in the settings makes every one a cut. */
+    private static final float SLICE_CHANCE = 1f / 1000f, SLICE_LIFE = 50f, SLICE_HOLD = 6f;
+    /** Cuts going on: x, y, way the shot flew, angle of the cut, time cut, seed. */
+    private static final int SLICE_MAX = 24, SLICE_STRIDE = 6;
+    private static final float[] cuts = new float[SLICE_MAX * SLICE_STRIDE];
+    private static int slices;
+    private static final arc.struct.IntSet cutIds = new arc.struct.IntSet();
+
+    private static boolean sliced(EffectContainer e){
+        return Core.settings.getBool("mshaders-test-slice", false)
+            || (Core.settings.getBool(ShaderMod.slicesOn, false) && Core.settings.getBool(ShaderMod.slicesFound, false))
+            || Mathf.randomSeed(e.id * 31L + 7L) < SLICE_CHANCE;
+    }
+
+    /** Instead of the beam: only a faint streak where the "blade" went, the cut itself is drawn by drawSlices. */
+    private static void slash(EffectContainer e, Position target){
+        float x = e.x, y = e.y, tx = target.getX(), ty = target.getY();
+        float len = Mathf.dst(x, y, tx, ty);
+        if(len < 0.5f) return;
+        float ang = Angles.angle(x, y, tx, ty);
+        if(!cutIds.contains(e.id)){
+            if(cutIds.size > 256) cutIds.clear(); // (the cut is taken on the first frame only; an old id seen again just adds no second cut once its beam is past its first frame)
+            cutIds.add(e.id);
+            if(e.time < 2f && !Core.settings.getBool(ShaderMod.slicesFound, false) && !Core.settings.getBool("mshaders-test-slice", false)) ShaderMod.foundSlice();
+            if(e.time < 2f) addCut(tx, ty, ang, ang + 90f + (Mathf.randomSeed(e.id * 13L) - 0.5f) * 60f, Time.time - e.time, e.id);
+        }
+        // the afterimage of the blade's way: very faint, gone in a few ticks
+        if(e.time < 5f){
+            float a = 1f - e.time / 5f, dx = (tx - x) / len, dy = (ty - y) / len, nx = -dy * 0.5f, ny = dx * 0.5f;
+            float z = Draw.z();
+            Draw.z(Layer.effect - 0.016f);
+            Draw.blend(Blending.additive);
+            tmp.set(Color.white).lerp(halo, 0.5f).a(0.22f * a);
+            tmp2.set(tmp).a(0f);
+            float c0 = tmp2.toFloatBits(), c1 = tmp.toFloatBits();
+            Fill.quad(x + nx, y + ny, c0, tx + nx, ty + ny, c1, tx - nx, ty - ny, c1, x - nx, y - ny, c0);
+            Draw.blend(Blending.normal);
+            Draw.reset();
+            Draw.z(z);
+        }
+    }
+
+    private static void addCut(float x, float y, float way, float cut, float at, int seed){
+        if(slices >= SLICE_MAX){ // the oldest goes
+            System.arraycopy(cuts, SLICE_STRIDE, cuts, 0, (SLICE_MAX - 1) * SLICE_STRIDE);
+            slices = SLICE_MAX - 1;
+        }
+        int o = slices++ * SLICE_STRIDE;
+        cuts[o] = x; cuts[o + 1] = y; cuts[o + 2] = way; cuts[o + 3] = cut; cuts[o + 4] = at; cuts[o + 5] = seed;
+    }
+
+    private static void drawSlices(){
+        if(slices == 0) return;
+        float z = Draw.z();
+        for(int i = 0; i < slices; i++){
+            int o = i * SLICE_STRIDE;
+            float t = Time.time - cuts[o + 4];
+            if(t > SLICE_LIFE || t < -1f){
+                System.arraycopy(cuts, o + SLICE_STRIDE, cuts, o, (slices - i - 1) * SLICE_STRIDE);
+                slices--; i--;
+                continue;
+            }
+            float x = cuts[o], y = cuts[o + 1];
+            if(!Core.camera.bounds(Tmp.r1).grow(80f).contains(x, y)) continue;
+            drawCut(x, y, cuts[o + 2], cuts[o + 3], Math.max(t, 0f), (long)cuts[o + 5]);
+        }
+        Draw.blend(Blending.normal);
+        Draw.reset();
+        Draw.z(z);
+    }
+
+    private static void drawCut(float x, float y, float way, float cut, float t, long seed){
+        float cx = Angles.trnsx(cut, 1f), cy = Angles.trnsy(cut, 1f), nx = -cy, ny = cx;
+        float wx = Angles.trnsx(way, 1f), wy = Angles.trnsy(way, 1f);
+        float r = 4.6f;
+        // the halves: together for a moment (the beat before it falls apart), then they slide off the cut and drift on,
+        // turning away from each other
+        float after = Math.max(t - SLICE_HOLD, 0f), u = Mathf.clamp(after / (SLICE_LIFE - SLICE_HOLD));
+        float ease = 1f - (1f - u) * (1f - u);
+        float sep = 0.15f + 13f * ease, drift = 18f * ease, spin = after * 4f;
+        float fade = Mathf.clamp((1f - u) * 3f);
+        Draw.z(Layer.bullet - 0.01f);
+        Draw.blend(Blending.normal);
+        for(int side = -1; side <= 1; side += 2){
+            float hx = x + nx * sep * side + wx * drift, hy = y + ny * sep * side + wy * drift;
+            float rot = cut + (side > 0 ? 0f : 180f) + spin * side;
+            // (a shell's brass with a dark rim, to be seen on snow as on dark rock)
+            Draw.color(0.22f, 0.18f, 0.14f, fade);
+            Fill.arc(hx, hy, r + 0.8f, 0.5f, rot, 14);
+            Draw.color(0.93f, 0.74f, 0.42f, fade);
+            Fill.arc(hx + Angles.trnsx(rot + 90f, 0.5f), hy + Angles.trnsy(rot + 90f, 0.5f), r, 0.5f, rot, 14);
+            // the cut face glowing red-hot, cooling
+            float heat = Mathf.clamp(1f - after / 24f);
+            if(heat > 0.01f){
+                Draw.color(1f, 0.45f + 0.4f * heat, 0.2f + 0.3f * heat * heat, fade * heat);
+                Lines.stroke(1.3f);
+                float ex = Angles.trnsx(rot, r), ey = Angles.trnsy(rot, r);
+                Lines.line(hx - ex, hy - ey, hx + ex, hy + ey);
+            }
+        }
+        // the slash: drawn across in two ticks, a long thin white line, then thinning and fading
+        Draw.z(Layer.effect - 0.016f);
+        Draw.blend(Blending.additive);
+        float L = 52f, grow = Mathf.clamp(t / 2f), k = Mathf.clamp((t - 2f) / 18f);
+        float w = 3.2f * (1f - k) * (1f - k);
+        if(w > 0.02f){
+            float a0 = -L * 0.5f, a1 = -L * 0.5f + L * grow;
+            float sx0 = x + cx * a0, sy0 = y + cy * a0, sx1 = x + cx * a1, sy1 = y + cy * a1, mx = (sx0 + sx1) / 2f, my = (sy0 + sy1) / 2f;
+            // soft glow round it
+            tmp.set(halo).a(0.35f * (1f - k));
+            tmp2.set(halo).a(0f);
+            float g = w * 3f;
+            float ca = tmp.toFloatBits(), cb = tmp2.toFloatBits();
+            Fill.quad(sx0, sy0, cb, mx + nx * g, my + ny * g, cb, sx1, sy1, cb, mx, my, ca);
+            Fill.quad(sx0, sy0, cb, mx - nx * g, my - ny * g, cb, sx1, sy1, cb, mx, my, ca);
+            // the blade line: thick in the middle, sharp at both ends
+            tmp.set(Color.white).a(1f - k * k);
+            float cw = tmp.toFloatBits();
+            Fill.quad(sx0, sy0, cw, mx + nx * w, my + ny * w, cw, sx1, sy1, cw, mx - nx * w, my - ny * w, cw);
+        }
+        // a glint where the blade met the shot, and a few sparks thrown along the cut
+        if(t < 8f){
+            float m = 1f - t / 8f;
+            tmp.set(Color.white).a(0.9f * m);
+            Fill.light(x, y, 10, 2f + 6f * (1f - m), tmp, tmp2.set(halo).a(0f));
+            for(int i = 0; i < 5; i++){
+                float side = i % 2 == 0 ? 1f : -1f;
+                float a = cut + (side > 0 ? 0f : 180f) + (Mathf.randomSeed(seed + i) - 0.5f) * 40f;
+                float d = (5f + 9f * Mathf.randomSeed(seed + 10 + i)) * (1f - m * m);
+                float sx = x + Angles.trnsx(a, d), sy = y + Angles.trnsy(a, d), tl = 3f * m + 1f;
+                tmp.set(Color.white).lerp(hot, 1f - m).a(m);
+                tmp2.set(hot).a(0f);
+                float pnx = -Angles.trnsy(a, 0.5f), pny = Angles.trnsx(a, 0.5f);
+                Fill.quad(sx + pnx, sy + pny, tmp.toFloatBits(), sx - pnx, sy - pny, tmp.toFloatBits(),
+                    sx - Angles.trnsx(a, tl), sy - Angles.trnsy(a, tl), tmp2.toFloatBits(), sx - Angles.trnsx(a, tl), sy - Angles.trnsy(a, tl), tmp2.toFloatBits());
+            }
+        }
+        Draw.blend(Blending.normal);
+        if(t < 6f && Vars.renderer.lights instanceof LightTap tap){
+            float m = 1f - t / 6f;
+            tap.addAt(x, y, 22f, tmp.set(Color.white).lerp(halo, 0.4f), 0.5f * m * m, 0f);
         }
     }
 

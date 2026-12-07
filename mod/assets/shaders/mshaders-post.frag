@@ -175,7 +175,7 @@ vec2 blastWarp(vec2 uv, vec2 world, out float lit){
         vec4 b = u_blasts[i];
         if(b.w < 0.5) continue;
         float dim = u_blastDims[i];
-        float life = 20.0 + b.w * 0.25;
+        float life = 13.0 + b.w * 0.16;   // (quicker, as the wave grid: was 20 + 0.25 size)
         float k = b.z / life;
         if(k >= 1.0) continue;
         vec2 to = world - b.xy;

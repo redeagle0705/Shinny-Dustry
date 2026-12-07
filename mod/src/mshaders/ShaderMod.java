@@ -37,6 +37,7 @@ public class ShaderMod extends Mod{
     lightsOn = "mshaders-lights", lightsStrength = "mshaders-lights-strength", darkDepth = "mshaders-dark-depth", lightsColor = "mshaders-lights-color", lightsMoving = "mshaders-lights-moving", lightsMax = "mshaders-lights-max", lightsDetail = "mshaders-lights-detail", lightsAir = "mshaders-lights-air", lampHeight = "mshaders-lamp-height", lightsShots = "mshaders-lights-shots", shotShadows = "mshaders-shot-shadows", lightsGround = "mshaders-lights-ground", lightsUnits = "mshaders-lights-units", lightsUnitsDepth = "mshaders-lights-units-depth", lightsCluster = "mshaders-lights-cluster",
     // found, not listed: the slider appears once a thorium reactor has blown up in view (LightTap.reactorBoost)
     reactorFun = "mshaders-reactor-fun", reactorFound = "mshaders-reactor-found",
+    slicesOn = "mshaders-intercepts-slice", slicesFound = "mshaders-intercepts-slice-found",
     glintOn = "mshaders-glint", glintStrength = "mshaders-glint-strength", glintBand = "mshaders-glint-band",
     normalsOn = "mshaders-normals", normalsStrength = "mshaders-normals-strength", normalsMetal = "mshaders-normals-metal", normalsHeight = "mshaders-normals-height", normalsOwnLight = "mshaders-normals-own-light", boostersOn = "mshaders-boosters", boostersTint = "mshaders-boosters-tint", boostersBreath = "mshaders-boosters-breath", boostersFlicker = "mshaders-boosters-flicker", devWatch = "mshaders-dev-watch", devButton = "mshaders-dev-button", devGlossTable = "mshaders-dev-gloss-table", devClock = "mshaders-dev-clock", devRts = "mshaders-dev-rts", devSquares = "mshaders-light-squares",
     motionOn = "mshaders-motion", motionFast = "mshaders-motion-fast", motionStrength = "mshaders-motion-strength",
@@ -354,6 +355,7 @@ public class ShaderMod extends Mod{
             f.slider(shotsWave, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
             f.slider(shotsCharge, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
             f.check(interceptsOn, true);
+            f.secretCheck(slicesFound, slicesOn, false);
 
             // particles: each kind as the game draws it, the game's with ours over it, or ours alone
             f.section("particles");
@@ -441,6 +443,19 @@ public class ShaderMod extends Mod{
      * Lights. The message that pops up only hints at it - where the setting is, is left to be found.
      * Called while the frame is being drawn, so what touches the UI waits until the frame is done.
      */
+    /**
+     * A point defence cut a shot in two for the first time (one interception in a thousand): from now on the settings show
+     * a switch under Shots to have every interception cut.
+     */
+    static void foundSlice(){
+        Core.settings.put(slicesFound, true);
+        Log.info("[mshaders] the point defence drew a sword (slice switch unlocked)");
+        Core.app.post(() -> {
+            if(folds != null) folds.rebuild();
+            Vars.ui.hudfrag.showToast(Icon.effect, Core.bundle.get("mshaders.slicefound", "The point defence drew a sword."));
+        });
+    }
+
     static void foundReactor(){
         Core.settings.put(reactorFound, true);
         Core.app.post(() -> {

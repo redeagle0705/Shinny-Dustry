@@ -271,8 +271,28 @@ public class TestKit extends Mod{
         String title = Core.bundle.get("setting.mshaders-section-" + v + ".name", v);
         var found = new arc.struct.Seq<arc.scene.ui.Button>();
         findButtons(Vars.ui.settings, title, found);
-        found.each(arc.scene.Element::fireClick);
+        if(found.any()) found.first().fireClick(); // (only one: a header found twice was opened and closed again)
         line("  fold " + v + ": " + found.size + " button(s)");
+        // the settings rows now shown under it, by name (to see a hidden one appear; the page may be longer than the screen)
+        Core.app.post(() -> {
+            var labels = new arc.struct.Seq<String>();
+            collectLabels(Vars.ui.settings, labels);
+            Log.info("[mstest]   rows after fold " + v + ": " + labels.select(t -> t.length() > 1).toString(" | "));
+            // and scroll the page down to the last rows of what was opened
+            var panes = new arc.struct.Seq<arc.scene.ui.ScrollPane>();
+            findPanes(Vars.ui.settings, panes);
+            panes.each(p -> { p.layout(); p.setScrollYForce(p.getMaxY()); });
+        });
+    }
+
+    static void collectLabels(arc.scene.Element e, arc.struct.Seq<String> out){
+        if(e instanceof arc.scene.ui.Label l) out.add(l.getText().toString());
+        else if(e instanceof arc.scene.Group g) g.getChildren().each(c -> collectLabels(c, out));
+    }
+
+    static void findPanes(arc.scene.Element e, arc.struct.Seq<arc.scene.ui.ScrollPane> out){
+        if(e instanceof arc.scene.ui.ScrollPane p) out.add(p);
+        if(e instanceof arc.scene.Group g) g.getChildren().each(c -> findPanes(c, out));
     }
 
     static void findButtons(arc.scene.Element e, String text, arc.struct.Seq<arc.scene.ui.Button> out){

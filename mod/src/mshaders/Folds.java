@@ -50,6 +50,17 @@ class Folds{
         });
     }
 
+    /** A switch that shows only once "unlocked" is true (an easter egg found). */
+    void secretCheck(String unlocked, String name, boolean def){
+        Core.settings.defaults(name, def);
+        table.pref(new Folded(current, new CheckSetting(name, def, null)){
+            @Override
+            public void add(SettingsTable table){
+                if(Core.settings.getBool(unlocked, false)) super.add(table);
+            }
+        });
+    }
+
     /** Builds the page again (something that was hidden is to show now). */
     void rebuild(){
         table.rebuild();
