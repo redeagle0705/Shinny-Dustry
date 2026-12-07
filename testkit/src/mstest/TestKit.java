@@ -778,6 +778,15 @@ public class TestKit extends Mod{
                 case "ui" -> Vars.disableUI = !Boolean.parseBoolean(v);
                 case "fx" -> fx = Boolean.parseBoolean(v);
                 case "pdfx" -> pdEvery = Float.parseFloat(v);
+                case "bulletsizes" -> {
+                    // every turret's and unit's drawn shot: width x height (which are big enough to show cut in two)
+                    var out = new StringBuilder();
+                    for(var b : Vars.content.blocks()){
+                        if(b instanceof mindustry.world.blocks.defense.turrets.ItemTurret t) t.ammoTypes.each((item, bt) -> { if(bt instanceof mindustry.entities.bullet.BasicBulletType bb) out.append(t.name).append("/").append(item.name).append(" ").append(bb.width).append("x").append(bb.height).append(", "); });
+                    }
+                    for(var u : Vars.content.units()) u.weapons.each(w -> { if(w.bullet instanceof mindustry.entities.bullet.BasicBulletType bb) out.append(u.name).append(" ").append(bb.width).append("x").append(bb.height).append(", "); });
+                    line("  bullet sizes: " + out);
+                }
                 case "powerall" -> powerAll = Boolean.parseBoolean(v);
                 case "lamp" -> lamp = Boolean.parseBoolean(v);
                 case "fps" -> fpsShot = Boolean.parseBoolean(v);
