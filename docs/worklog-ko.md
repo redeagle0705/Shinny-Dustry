@@ -2413,3 +2413,10 @@ powershell -ExecutionPolicy Bypass -File tools\run-test.ps1 -Mods mshaders
 - 의심(확정 아님): 접속 중 클라이언트가 지운 것으로 기억하는 id(NetClient.removed)와 서버 엔티티 id가 겹치면 그 엔티티는 만들어지기만 하고 세계에 안 들어감(readSyncEntity의 isEntityUsed) → 화면·목록에 없음. 실패한 접속 시험에서 메뉴 장면 엔티티 id(171946)가 removed에 남는 것을 봄. 다만 worldDataBegin이 removed를 비우므로 이것만으로 다 설명되진 않음. LAN 호스트/참가 재현은 내 환경에서 호스트 포트가 안 열려 못 함.
 - 고침 (MenuWorld): 스팀 초대는 SNet.onGameLobbyJoinRequested에서 "연결 중" 로딩 화면부터 띄우고 한참 뒤(로비 입장 후) logic.reset·접속 - 그 사이 net은 아직 비활성이라 장면이 로드·실행되던 것. connecting() = 메뉴 상태에서 ui.loadfrag.shown(). busy()에 포함(접속 끝날 때까지 장면 안 뜸). 장면이 떠 있는데 로딩 화면이 올라오면(매 프레임 확인, 다음 프레임에) 또는 ClientPreConnectEvent(참가 창)면 leaveForJoin: 장면 상태 비움, dropGhosts, quiet(false), logic.reset(엔티티·세계·새 GameState=새 팀/트리), 네트워크 비활성일 때 NetClient.removed 비움. 로그 "joining a server: the menu scene let go first".
 - 시험 screenshots\joinleave2 (테스트킷 loadfrag=true/false, worldinfo=true, players=true 추가): 장면 256x256 유닛 25 → 로딩 화면 → 세계 0x0 유닛 0, 8초 동안 장면 안 뜸, 게임 기본 배경 위 "연결 중..."(l2.png) → 내리면 장면 다시. 접속 실패 시험(joinleave)에서도 접속 중 장면 로드 없음, removed 비어 있음. 빌드·배포함. 실제 스팀 접속에서 호스트가 보이는지는 제작자 확인 전.
+
+### 밤에 조명 아래 남는 파란 기운 (2026-12-08)
+- 제작자: 밤에 흰 조명을 세워도 밤빛 때문에 하늘색이 남음. "그냥 어둡게만 할까?" → 어둡게만 하면 밤 분위기가 죽어서, 조명이 닿는 곳에서만 파란색을 걷기로.
+- 원인: mshaders-post.frag 밤 처리 night = moon(색 40%, 파란 틴트 0.62,0.74,1.0) + 램프 빛 - 램프가 파란 달빛 위에 더해지기만 함.
+- 고침: lampLit = smoothstep(0.02, 0.45, 램프 빛 최댓값). 그만큼 달빛 틴트를 같은 밝기의 무채색(0.737)으로, 바닥 색은 40% → 75%까지 돌려줌. 조명이 없는 곳은 그대로. 숨은 비교 설정 mshaders-test-moonlamp(기본 켬, 끄면 예전) → uniform u_moonLamp (Daytime).
+- 시험 screenshots\nightlamp\ab\cmp.png(한 실행에서 켬/끔, 왼쪽 전·오른쪽 후, 위 흰 조명·아래 주황 ff9a3c): 흰 조명 평균 RGB 115,123,143 → 122,123,128, 주황 114,97,86 → 122,97,70. 빌드·배포함, 실제 게임 확인 전, 커밋 안 함.
+- 참고: 같은 코드로 따로 돌린 두 실행의 평균 밝기가 116/136으로 달라서(구름·비 등 시간 요소), 비교는 한 실행 안에서 켜고 끄며 찍음.

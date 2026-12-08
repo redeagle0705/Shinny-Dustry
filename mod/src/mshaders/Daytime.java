@@ -198,5 +198,7 @@ public class Daytime{
         }
         if(s.hasUniform("u_sky")) s.setUniformf("u_sky", r, g, b, a);
         if(s.hasUniform("u_night")) s.setUniformf("u_night", night, level);
+        // (hidden switch, for comparing: off = the moon's blue stays under the lamps, as it was)
+        if(s.hasUniform("u_moonLamp")) s.setUniformf("u_moonLamp", Core.settings.getBool("mshaders-test-moonlamp", true) ? 1f : 0f);
     }
 }

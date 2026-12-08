@@ -43,6 +43,7 @@ uniform float u_saturation;    // 1 = unchanged
 uniform float u_contrast;      // 1 = unchanged
 uniform float u_warmth;        // 0 = unchanged, + warmer, - cooler
 uniform vec4 u_sky;            // the light of the time of day (Daytime.java): the picture is multiplied by rgb, a = how much
+uniform float u_moonLamp;      // 1 = a lamp takes the moon's blue away where it falls (0: the blue stays, as before)
 uniform vec2 u_night;          // night: x = how much (0 = day), y = how bright the moonlit world is (1 = as by day)
 // (a ninth texture: only where the card has more than 8 units - else, declared and read, the shader is not linked at
 // all; Scene puts the #define in front)
@@ -1012,7 +1013,13 @@ void main(){    vec2 uv = v_texCoords;
         vec3 base = color - shine;
         color = base;
         float g = luma(color);
-        vec3 moon = mix(vec3(g), color, 0.40) * vec3(0.62, 0.74, 1.0) * u_night.y;
+        // where a lamp falls, the moon's blue gives way: the lamp's light is added to a moonlit ground with no tint
+        // of its own (the maker: "a white lamp at night still leaves the sky colour" - the blue moonlight lay under
+        // every lamp, so white light came out pale blue). Same brightness (the tint's luma, 0.737); the ground's own
+        // colour comes back as far as it is lit.
+        float lampLit = smoothstep(0.02, 0.45, max(lamp.r, max(lamp.g, lamp.b))) * u_moonLamp;
+        vec3 moonTint = mix(vec3(0.62, 0.74, 1.0), vec3(0.737), lampLit);
+        vec3 moon = mix(vec3(g), color, mix(0.40, 0.75, lampLit)) * moonTint * u_night.y;
         // the brightest things (glowing parts, fire, molten slag) keep some of their colour: they shine on their own
         // (bright and strongly coloured: not pale sand or snow, which only reflect)
         float hi = max(color.r, max(color.g, color.b)), lo = min(color.r, min(color.g, color.b));
