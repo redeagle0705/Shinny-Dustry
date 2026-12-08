@@ -37,6 +37,35 @@ public class RtsProbe{
 
     static void install(){
         Events.run(Trigger.preDraw, RtsProbe::frame);
+        // The fix (always on, not only with the check): the menu scene runs in the game's own state, so each team's
+        // unit tree gets made with the menu world's size; joining a server keeps that state (NetworkIO.loadWorld sets
+        // the rules and the map but not the teams), and the tree, made only once, then leaves out every unit beyond
+        // the small menu world - a drag picks nothing (seen: tree 1460x884 in a map of 3380x3700). A tree that does
+        // not fit the world is dropped here; the game makes it anew at the right size the next time it is asked.
+        Events.on(WorldLoadEvent.class, e -> fixTrees());
+        Events.run(Trigger.update, RtsProbe::fixTrees);
+    }
+
+    private static final Rect fixBounds = new Rect();
+
+    static void fixTrees(){
+        if(Vars.world == null || Vars.state == null || Vars.state.teams == null || Vars.world.width() == 0) return;
+        Vars.world.getQuadBounds(fixBounds);
+        fixTeams(Vars.state.teams.present);
+        fixTeams(Vars.state.teams.active);
+    }
+
+    private static void fixTeams(Seq<mindustry.game.Teams.TeamData> list){
+        for(int i = 0; i < list.size; i++){
+            var data = list.get(i);
+            var tree = data.unitTree;
+            if(tree == null) continue;
+            Rect b = tree.bounds;
+            if(b.x != fixBounds.x || b.y != fixBounds.y || b.width != fixBounds.width || b.height != fixBounds.height){
+                Log.info("[mshaders] unit tree of team @ was @ in a world of @ - made anew", data.team.name, rect(b), rect(fixBounds));
+                data.unitTree = null;
+            }
+        }
     }
 
     private static void frame(){

@@ -815,6 +815,31 @@ public class TestKit extends Mod{
                     for(var u : Vars.content.units()) u.weapons.each(w -> { if(w.bullet instanceof mindustry.entities.bullet.BasicBulletType bb) out.append(u.name).append(" ").append(bb.width).append("x").append(bb.height).append(", "); });
                     line("  bullet sizes: " + out);
                 }
+                case "players" -> {
+                    // who this game knows as players (the player list), and the ids the client takes for removed
+                    var out = new StringBuilder();
+                    for(var p : mindustry.gen.Groups.player) out.append(p.name).append("#").append(p.id).append(p == Vars.player ? "(me)" : "").append(" unit ").append(p.unit() == null ? "-" : p.unit().type.name + "#" + p.unit().id).append(", ");
+                    String removed = "-";
+                    try{
+                        var f = mindustry.core.NetClient.class.getDeclaredField("removed");
+                        f.setAccessible(true);
+                        removed = f.get(Vars.netClient).toString();
+                    }catch(Throwable t){
+                        removed = t.toString();
+                    }
+                    line("  players: " + mindustry.gen.Groups.player.size() + " - " + out + " removed ids: " + removed);
+                }
+                case "smalltree" -> {
+                    // our team's unit tree made with a small world's size, as the menu scene left it (RTS dead in multiplayer)
+                    var data = Vars.player.team().data();
+                    data.unitTree = new arc.math.geom.QuadTree<>(new arc.math.geom.Rect(-250f, -250f, 1460f, 884f));
+                    line("  unit tree set small: " + data.unitTree.bounds);
+                }
+                case "treeinfo" -> {
+                    var data = Vars.player.team().data();
+                    var wb = Vars.world.getQuadBounds(new arc.math.geom.Rect());
+                    line("  unit tree: " + (data.unitTree == null ? "none" : data.unitTree.bounds.toString()) + ", world " + wb + ", units " + data.units.size);
+                }
                 case "powerall" -> powerAll = Boolean.parseBoolean(v);
                 case "lamp" -> lamp = Boolean.parseBoolean(v);
                 case "fps" -> fpsShot = Boolean.parseBoolean(v);
@@ -1973,6 +1998,13 @@ public class TestKit extends Mod{
                     Vars.logic.reset();
                     line("  to the menu: " + Vars.state.getState());
                 }
+                case "loadfrag" -> {
+                    // loadfrag=true: the loading screen up as a Steam invite shows it ("connecting"), before anything
+                    // connects; false: down again. Then where the world stands.
+                    if(Boolean.parseBoolean(v)) Vars.ui.loadfrag.show("@connecting"); else Vars.ui.loadfrag.hide();
+                    line("  loading screen " + (Boolean.parseBoolean(v) ? "up" : "down") + ", world " + Vars.world.width() + "x" + Vars.world.height() + ", units " + mindustry.gen.Groups.unit.size());
+                }
+                case "worldinfo" -> line("  world " + Vars.world.width() + "x" + Vars.world.height() + ", units " + mindustry.gen.Groups.unit.size() + ", state " + Vars.state.getState() + ", loading screen " + Vars.ui.loadfrag.shown());
                 case "preview" -> {
                     if(pendingDialog != null){
                         pendingPreview = v;

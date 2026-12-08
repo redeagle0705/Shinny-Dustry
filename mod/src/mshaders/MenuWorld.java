@@ -245,7 +245,53 @@ class MenuWorld{
      */
     static boolean busy(){
         return (Vars.ui != null && Vars.ui.editor != null && Vars.ui.editor.isShown()) || Vars.state.rules.editor
-            || (Vars.net != null && (Vars.net.client() || Vars.net.active()));
+            || (Vars.net != null && (Vars.net.client() || Vars.net.active())) || connecting();
+    }
+
+    /**
+     * A server is being joined, from the first moment: the game's loading screen is up. Both ways in show it first -
+     * the join dialog, and an invite through Steam (SNet.onGameLobbyJoinRequested shows "connecting" and only later,
+     * once in the lobby, resets the world and connects) - while the network is not yet active, which is when a scene
+     * used to be loaded and run on into the joining (RTS dead: the teams' unit trees made at the scene's size; the
+     * host not seen in the game). The mod's own loads never show it.
+     */
+    static boolean connecting(){
+        return Vars.ui != null && Vars.ui.loadfrag != null && Vars.ui.loadfrag.shown() && Vars.state.isMenu();
+    }
+
+    /**
+     * Joining begins (the maker: "when connecting comes in, take it over: end the menu scene first, back to the plain
+     * screen, then let the connecting show"): the scene's world is let go at once - its entities, its teams, its
+     * sounds - and the game's own menu background is shown; no scene loads again until the joining is over (busy).
+     */
+    private static boolean leavePosted;
+
+    static void leaveForJoin(){
+        leavePosted = false;
+        boolean had = loaded || PreviewWorld.current != null;
+        if(!had) return;
+        loaded = false;
+        asked = false;
+        switching = false;
+        loadAfter = 0L;
+        scene = null;
+        PreviewWorld.current = null;
+        PreviewWorld.clearCursor();
+        dropGhosts();
+        quiet(false);
+        // the game's own reset: no entities, an empty world, a new state (new teams: no unit tree of the scene's size)
+        Vars.logic.reset();
+        // and no entity of the scene counted as removed by the server's side (the game also does this as the world
+        // data starts coming, NetClient.worldDataBegin; here only while nothing is connected yet)
+        if(Vars.net != null && !Vars.net.active()){
+            try{
+                var f = mindustry.core.NetClient.class.getDeclaredField("removed");
+                f.setAccessible(true);
+                ((arc.struct.IntSet)f.get(Vars.netClient)).clear();
+            }catch(Throwable ignored){
+            }
+        }
+        Log.info("[mshaders] joining a server: the menu scene let go first");
     }
 
     /** Is the scene behind the menu shown now. */
@@ -358,7 +404,15 @@ class MenuWorld{
             }
         });
         // a scene that stopped living: its loops stopped (see stopLoopsIfDone)
+        // joining a server: the scene goes first (the join dialog says so; an invite through Steam only shows the
+        // loading screen - looked for each frame)
+        Events.on(ClientPreConnectEvent.class, e -> leaveForJoin());
         Events.run(mindustry.game.EventType.Trigger.update, () -> {
+            // (in the next frame: not in the middle of the game's own update)
+            if((loaded || PreviewWorld.current != null) && connecting() && !leavePosted){
+                leavePosted = true;
+                Core.app.post(MenuWorld::leaveForJoin);
+            }
             stopLoopsIfDone();
             // and the sound comes back as soon as no preview is shown (whatever ended it)
             if(PreviewWorld.current == null || !Vars.state.isMenu()) quiet(false);

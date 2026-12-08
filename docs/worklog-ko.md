@@ -2401,3 +2401,15 @@ powershell -ExecutionPolicy Bypass -File tools\run-test.ps1 -Mods mshaders
 - B 제니스 300 대 스셉터(1920x1080): 켬 234/322 · 끔 290/320 → 마지막 쌍 같음(판 안에서 계속 올라가는 데워짐 탓).
 - C 새 효과 몰아넣기(세그먼트 2·수리 터렛·수리 포인트, 2틱마다 요격, 벨라·사이어스·레투사가 다친 유닛 치료, 1600x900): 켬 719/710 · 끔 722/719 → 1% 안쪽.
 - 코드 리뷰(워크플로, 확인까지): 총알 기억(rememberShots) 0.01~0.04 ms, 수리 빔의 건물 전체 훑기 0.005~0.025 ms → 둘 다 잡음 수준, 고칠 것 없음.
+
+### 멀티 RTS 먹통: 원인 찾고 고침 (2026-12-08)
+- 제작자 실제 게임(스팀 참여, 핑 ~230ms)에서 RTS 진단 켬: "unit tree -250,-250 1460x884 smaller than the map -250,-250 3380x3700" - 공장은 선택되는데 유닛은 안 골라짐.
+- 원인 (우리 모드): 메뉴 장면(MenuWorld)이 게임의 진짜 Vars.state에서 updateTeamStats를 돌려 팀 유닛 트리(TeamData.tree(), 처음 한 번만 그때 맵 크기로 만듦)를 메뉴 맵 크기로 만들어 둠. 로그상 "Connecting" 중에도 메뉴 장면이 로드됨. 서버 접속(NetworkIO.loadWorld)은 rules/map만 바꾸고 state.teams는 그대로 → 트리가 작은 채 남아 그 밖의 유닛은 드래그로 안 잡힘. 12/01에 재현 못 한 건 메뉴 장면 맵 크기에 따라 갈리기 때문으로 보임.
+- 고침: RtsProbe.fixTrees(항상 켜짐) - WorldLoadEvent와 매 update에서 present/active 팀의 unitTree 경계가 세계 경계와 다르면 null로(게임이 다음에 맞는 크기로 다시 만들고 updateTeamStats가 채움). 바뀔 때 로그 "unit tree of team ... made anew".
+- 시험: 테스트킷 smalltree=true(트리를 1460x884로), treeinfo=true. wasteland에서 small → 다음 샷에 2900x2900 = 세계와 같음, 유닛 7. screenshots\treefix. 빌드·배포함. 실제 스팀 멀티에서 제작자 확인 전.
+
+### 접속할 때 메뉴 장면 먼저 걷어내기 (2026-12-08)
+- 제작자: RTS는 고쳐졌는데 호스트(JAGpro)만 플레이어 목록·화면에 안 보임. "연결과정이 들어오면 납치해서 제일 먼저 맵메뉴를 끝내고 일반 화면으로 돌린 다음 연결과정이 나오게".
+- 의심(확정 아님): 접속 중 클라이언트가 지운 것으로 기억하는 id(NetClient.removed)와 서버 엔티티 id가 겹치면 그 엔티티는 만들어지기만 하고 세계에 안 들어감(readSyncEntity의 isEntityUsed) → 화면·목록에 없음. 실패한 접속 시험에서 메뉴 장면 엔티티 id(171946)가 removed에 남는 것을 봄. 다만 worldDataBegin이 removed를 비우므로 이것만으로 다 설명되진 않음. LAN 호스트/참가 재현은 내 환경에서 호스트 포트가 안 열려 못 함.
+- 고침 (MenuWorld): 스팀 초대는 SNet.onGameLobbyJoinRequested에서 "연결 중" 로딩 화면부터 띄우고 한참 뒤(로비 입장 후) logic.reset·접속 - 그 사이 net은 아직 비활성이라 장면이 로드·실행되던 것. connecting() = 메뉴 상태에서 ui.loadfrag.shown(). busy()에 포함(접속 끝날 때까지 장면 안 뜸). 장면이 떠 있는데 로딩 화면이 올라오면(매 프레임 확인, 다음 프레임에) 또는 ClientPreConnectEvent(참가 창)면 leaveForJoin: 장면 상태 비움, dropGhosts, quiet(false), logic.reset(엔티티·세계·새 GameState=새 팀/트리), 네트워크 비활성일 때 NetClient.removed 비움. 로그 "joining a server: the menu scene let go first".
+- 시험 screenshots\joinleave2 (테스트킷 loadfrag=true/false, worldinfo=true, players=true 추가): 장면 256x256 유닛 25 → 로딩 화면 → 세계 0x0 유닛 0, 8초 동안 장면 안 뜸, 게임 기본 배경 위 "연결 중..."(l2.png) → 내리면 장면 다시. 접속 실패 시험(joinleave)에서도 접속 중 장면 로드 없음, removed 비어 있음. 빌드·배포함. 실제 스팀 접속에서 호스트가 보이는지는 제작자 확인 전.
