@@ -20,6 +20,10 @@ public class Clouds{
     static float fade(){
         // (off unless switched on: to someone who has just put the mod in, clouds over the map could be in the way)
         if(!Core.settings.getBool(ShaderMod.cloudsOn, false) || !ShaderMod.inWorld()) return 0f;
+        // a core landing or launching: the game zooms far past the player's limit by itself, and the clouds took that
+        // for zoomed all the way out - grey cloud over the whole launch, its yellow engine discs faded to grey rings
+        // (a player: "when the core is launched, the core is opaque")
+        if(Vars.renderer.getLandTime() > 0f) return 0f;
         float min = Vars.renderer.minScale(), now = Vars.renderer.getDisplayScale();
         if(min <= 0f) return 0f;
         float far = now / min;   // 1 = as far out as it goes

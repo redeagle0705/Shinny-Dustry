@@ -249,6 +249,7 @@ public class TestKit extends Mod{
     final arc.struct.LongSeq flickerFrameIds = new arc.struct.LongSeq();
     float[] lampPos, unitPos, hoverPos;
     float holdTime = -1f;
+    float holdLand = -1f;
     boolean holdSide;
     /** Where the test mass drivers stand (tile of the first one; 0 = none), and the angle their heads are held at. */
     int driverX, driverY;
@@ -495,6 +496,7 @@ public class TestKit extends Mod{
                 }
                 // conveyors pick their animation frame from this clock while they are drawn
                 if(holdTime >= 0f) Time.time = holdTime;
+                if(holdLand >= 0f) Vars.renderer.landTime = holdLand;
                 if(holdSide) holdItemsAtDrill();
                 for(int c = 0; c < crowd.size; c++){
                     if(crowd.get(c).isValid()){
@@ -1051,6 +1053,21 @@ public class TestKit extends Mod{
                 case "fog" -> Vars.state.rules.fog = Vars.state.rules.staticFog = Boolean.parseBoolean(v);
                 // haze=false: the map without the red haze of a scorching planet (the game draws it while this bit is set)
                 case "haze" -> Vars.state.rules.env = Boolean.parseBoolean(v) ? Vars.state.rules.env | mindustry.world.meta.Env.scorching : Vars.state.rules.env & ~mindustry.world.meta.Env.scorching;
+                case "coreland" -> {
+                    // coreland=land|launch: the player's core comes down (as at the start of a sector) or goes up (the
+                    // launch animation alone, Renderer.showLaunch: no sector is left)
+                    var core = Vars.player.team().core();
+                    if(core == null) line("  no core");
+                    else{
+                        if(v.equals("launch")) Vars.renderer.showLaunch(core); else Vars.renderer.showLanding(core);
+                        line("  core " + v + ": land time " + Vars.renderer.getLandTime() + ", launching " + Vars.renderer.isLaunching());
+                    }
+                }
+                case "landtime" -> {
+                    // landtime=T: hold the landing/launch at that moment (Renderer.landTime, counts down)
+                    holdLand = Float.parseFloat(v);
+                    Vars.renderer.landTime = holdLand;
+                }
                 case "atcore" -> {
                     var core = Vars.player.team().core();
                     if(core != null){

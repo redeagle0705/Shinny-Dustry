@@ -2420,3 +2420,10 @@ powershell -ExecutionPolicy Bypass -File tools\run-test.ps1 -Mods mshaders
 - 고침: lampLit = smoothstep(0.02, 0.45, 램프 빛 최댓값). 그만큼 달빛 틴트를 같은 밝기의 무채색(0.737)으로, 바닥 색은 40% → 75%까지 돌려줌. 조명이 없는 곳은 그대로. 숨은 비교 설정 mshaders-test-moonlamp(기본 켬, 끄면 예전) → uniform u_moonLamp (Daytime).
 - 시험 screenshots\nightlamp\ab\cmp.png(한 실행에서 켬/끔, 왼쪽 전·오른쪽 후, 위 흰 조명·아래 주황 ff9a3c): 흰 조명 평균 RGB 115,123,143 → 122,123,128, 주황 114,97,86 → 122,97,70. 빌드·배포함, 실제 게임 확인 전, 커밋 안 함.
 - 참고: 같은 코드로 따로 돌린 두 실행의 평균 밝기가 116/136으로 달라서(구름·비 등 시간 요소), 비교는 한 실행 안에서 켜고 끄며 찍음.
+
+### 코어 발사 때 엔진이 회색으로 바래던 것 (2026-12-08)
+- 디스코드 제보 "버그1 코어발사시 코어가 불투명함". 시험 키 coreland=land|launch, landtime=T(애니메이션 고정) 추가. 원래 게임과 같은 순간(landTime 60/160) 비교.
+- 처음 비교는 시험 프로필에 남아 있던 밤 고정(mshaders-day-own, mshaders-test-daytime=0) 때문에 모드 쪽만 밤이라 틀렸음 - 다시 낮으로.
+- 원인 (워크플로 조사: 그리는 순서 / Boosters / 후처리 셋 + 판정): 높은 구름(Clouds.fade)이 줌 비율(displayScale/minScale)만 봄. 발사 중 게임이 카메라를 CoreBuild.zoomLaunch(pow3, 0.02→4)로 플레이어 한계 밖까지 당기니 fade=1 → mshaders-post.frag 구름 색·그림자가 Layer.space(160) 발사 층까지 포함한 화면 전체에. 착륙은 같은 landTime에 줌이 가까워 fade=0이라 안 보임. Boosters는 무관(isLaunching이면 바로 반환).
+- 고침: Clouds.fade()에서 Vars.renderer.getLandTime() > 0이면 0.
+- 확인 screenshots\coreland\cmp4.png (원래 게임 / 전 / 후, 구름 켬): 후 = 원래 게임처럼 노란 원판·흰 중심, 회색 안개 없음. 빌드·배포함, 커밋 안 함.
