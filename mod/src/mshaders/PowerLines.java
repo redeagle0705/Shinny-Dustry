@@ -156,7 +156,7 @@ public class PowerLines{
             if(style == 2){
                 // a pulse: now and then a soft, long brightening runs along the line from the node out, as
                 // current surging through it (the motes looked odd)
-                float period = 70f + (node.id % 7) * 9f, phase = ((t + node.id * 13f + i * 17f) % period) / period;
+                float period = 70f + (node.id % 7) * 9f, phase = ((t + Math.floorMod(node.id, 1000) * 13f + i * 17f) % period) / period;
                 float head = phase * (len + 30f) - 15f;
                 // (far out, two longer pieces in place of five: the same soft streak on screen, less to draw)
                 int pieces = fine ? 5 : 2;
@@ -212,7 +212,7 @@ public class PowerLines{
             // (in world units: scaled by the laser's own width, a quarter of a unit, they were too small to see)
             float width = 1f;
             // motes: every 14 units, moving at 0.4 .. 0.9 units a tick, from the node out
-            float spacing = 18f, speed = 0.4f + 0.5f * sat, shift = (t * speed + node.id * 5.3f + i * 3.1f) % spacing;
+            float spacing = 18f, speed = 0.4f + 0.5f * sat, shift = (t * speed + Math.floorMod(node.id, 1000) * 5.3f + i * 3.1f) % spacing;
             core.set(Color.white);
             for(float d = shift; d < len; d += spacing){
                 // fading in and out at the ends of the line

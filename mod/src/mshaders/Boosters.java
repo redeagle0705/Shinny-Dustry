@@ -617,7 +617,7 @@ public class Boosters{
             drawnNow++;
             boolean record = history;
             bends = record ? pastOf(unit) : null;
-            engine(ex, ey, rad, out, push, drift, record ? 0f : turnOf(unit), unit.id * 3.7f + x * 1.3f + y * 0.7f, Mathf.clamp(scale), team, type.engineColorInner, look,
+            engine(ex, ey, rad, out, push, drift, record ? 0f : turnOf(unit), Math.floorMod(unit.id, 1000) * 3.7f + x * 1.3f + y * 0.7f, Mathf.clamp(scale), team, type.engineColorInner, look,
                 Vars.state.rules.lighting && Vars.renderer.lights != null);
             bends = null;
         }

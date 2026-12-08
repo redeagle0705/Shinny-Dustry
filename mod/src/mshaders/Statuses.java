@@ -53,7 +53,7 @@ public class Statuses{
     }
 
     private static void overlay(Unit u, TextureRegion body, float k, boolean wet, boolean burning, boolean frozen, boolean shocked, boolean driven){
-        float t = Time.time, seed = u.id * 1.37f, angle = u.rotation - 90f;
+        float t = Time.time, seed = Math.floorMod(u.id, 1000) * 1.37f, angle = u.rotation - 90f;
         // (laid on as tints of the body: drawn with additive blending they did not show over the body in the scene
         // buffer)
         if(wet){

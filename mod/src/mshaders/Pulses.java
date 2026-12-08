@@ -149,7 +149,7 @@ public class Pulses{
         if(ShaderMod.percent(ShaderMod.pulsesHaze, 100) > 0f){
             for(OverdriveBuild o : overdrives){
                 if(!o.isValid() || o.heat < 0.5f) continue;
-                float beat = (float)Math.floor((Time.time + o.id * 37f) / overdriveEvery);
+                float beat = (float)Math.floor((Time.time + Math.floorMod(o.id, 1000) * 37f) / overdriveEvery);
                 float was = lastBeat.get(o.id, beat);
                 lastBeat.put(o.id, beat);
                 if(beat == was) continue;

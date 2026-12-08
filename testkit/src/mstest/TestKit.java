@@ -250,6 +250,7 @@ public class TestKit extends Mod{
     float[] lampPos, unitPos, hoverPos;
     float holdTime = -1f;
     float holdLand = -1f;
+    int lastBuildX = -1, lastBuildY = -1;
     boolean holdSide;
     /** Where the test mass drivers stand (tile of the first one; 0 = none), and the angle their heads are held at. */
     int driverX, driverY;
@@ -1053,6 +1054,42 @@ public class TestKit extends Mod{
                 case "fog" -> Vars.state.rules.fog = Vars.state.rules.staticFog = Boolean.parseBoolean(v);
                 // haze=false: the map without the red haze of a scorching planet (the game draws it while this bit is set)
                 case "haze" -> Vars.state.rules.env = Boolean.parseBoolean(v) ? Vars.state.rules.env | mindustry.world.meta.Env.scorching : Vars.state.rules.env & ~mindustry.world.meta.Env.scorching;
+                case "buildat" -> {
+                    // buildat=BLOCK@DX:DY: the player's unit builds that block DX,DY tiles from the core (the unit put
+                    // 4 tiles below it, the core filled with every item); buildat=break@DX:DY breaks what stands there
+                    String[] a = v.split("@");
+                    var core = Vars.player.team().core();
+                    var unit = Vars.player.unit();
+                    if(core == null || unit == null){
+                        line("  no core or unit to build with");
+                    }else{
+                        // (not the sandbox: there everything is built at once)
+                        Vars.state.rules.infiniteResources = false;
+                        Vars.state.rules.instantBuild = false;
+                        Vars.state.rules.teams.get(unit.team).infiniteResources = false;
+                        Vars.state.rules.teams.get(unit.team).cheat = false;
+                        for(var item : Vars.content.items()) core.items.set(item, Math.max(core.items.get(item), Math.min(core.storageCapacity, 4000)));
+                        int tx = core.tileX() + Integer.parseInt(a[1].split(":")[0]), ty = core.tileY() + Integer.parseInt(a[1].split(":")[1]);
+                        unit.set(tx * Vars.tilesize, (ty - 4) * Vars.tilesize);
+                        unit.rotation = 90f;
+                        var plan = a[0].equals("break") ? new mindustry.entities.units.BuildPlan(tx, ty) : new mindustry.entities.units.BuildPlan(tx, ty, 0, Vars.content.block(a[0]));
+                        lastBuildX = tx; lastBuildY = ty;
+                        unit.clearBuilding();
+                        unit.updateBuilding = true;
+                        unit.addBuild(plan);
+                        line("  " + unit.type.name + " " + (plan.breaking ? "breaks" : "builds " + a[0]) + " at " + tx + "," + ty + ", can build " + unit.canBuild() + ", valid " + (plan.breaking ? mindustry.world.Build.validBreak(unit.team, tx, ty) : mindustry.world.Build.validPlace(plan.block, unit.team, tx, ty, 0)));
+                    }
+                }
+                case "buildspeed" -> Vars.state.rules.buildSpeedMultiplier = Float.parseFloat(v);
+                case "buildinfo" -> {
+                    var unit = Vars.player.unit();
+                    var plan = unit == null ? null : unit.buildPlan();
+                    var b = plan == null ? null : Vars.world.build(plan.x, plan.y);
+                    var at = Vars.world.tile(lastBuildX, lastBuildY);
+                    line("  at the spot: " + (at == null ? "-" : at.block().name + (at.build == null ? "" : " (" + at.build.getClass().getSimpleName() + ")")));
+                    line("  building " + (unit != null && unit.activelyBuilding()) + ", plan " + (plan == null ? "-" : plan.x + "," + plan.y + (plan.breaking ? " break" : " " + plan.block.name))
+                        + ", progress " + (b instanceof mindustry.world.blocks.ConstructBlock.ConstructBuild cb ? cb.progress : -1f) + ", beams drawn " + staticField("mshaders.Builds", "drawn"));
+                }
                 case "coreland" -> {
                     // coreland=land|launch: the player's core comes down (as at the start of a sector) or goes up (the
                     // launch animation alone, Renderer.showLaunch: no sector is left)
@@ -2868,6 +2905,17 @@ public class TestKit extends Mod{
         var a = Vars.world.build(x1, y1);
         var b = Vars.world.tile(x2, y2);
         if(a != null && b != null && b.build != null) a.configureAny(b.pos());
+    }
+
+    /** A static field of one of the shader mod's classes (the test kit is built without them), as text. */
+    static String staticField(String cls, String name){
+        try{
+            var f = Class.forName(cls, true, Vars.mods.mainLoader()).getDeclaredField(name);
+            f.setAccessible(true);
+            return String.valueOf(f.get(null));
+        }catch(Throwable t){
+            return "? (" + t + ")";
+        }
     }
 
     /** A real lamp: the Illuminator block where the first test lamp would be, wired to a sandbox power source. */

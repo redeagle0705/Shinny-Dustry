@@ -78,7 +78,7 @@ public class Heals{
         if(Math.max(sx, ex) < cx - hw || Math.min(sx, ex) > cx + hw || Math.max(sy, ey) < cy - hh || Math.min(sy, ey) > cy + hh) return;
         drawn++;
         float dx = (ex - sx) / len, dy = (ey - sy) / len, nx = -dy, ny = dx;
-        float t = Time.time + seed * 37f;
+        float t = Time.time + Math.floorMod(seed, 1000) * 37f;   // (ids grow huge in long saves: id * 37 would swallow the clock in float)
         k = Mathf.clamp(k);
 
         Draw.z(Layer.flyingUnit + 1.2f);
