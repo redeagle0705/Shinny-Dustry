@@ -142,9 +142,20 @@ public class Surfaces{
         float x, y, originX, originY, width, height, degrees;
         /** The layer the game drew it on, and how glossy its block is. */
         float z, shine;
+        /** A construction site's piece: its own part of the map (Assembly via piece()). */
+        final TextureRegion cut = new TextureRegion();
     }
     /** Caught for the picture of the buildings, and for the picture of the heads (drawHeads; kept until the next frame). */
     private final Seq<Shot> shots = new Seq<>(), headShots = new Seq<>(), spare = new Seq<>();
+    /** The one the game's frame uses (Scene's): Assembly notes the pieces of construction sites here. */
+    static Surfaces live;
+    /**
+     * Pieces of construction sites (Assembly: the blocks being put together), noted while the frame is queued, laid by
+     * layPieces when it is played back (the maker: "while building and removing, the normal maps are gone").
+     */
+    private final Seq<Shot> pieces = new Seq<>();
+    /** Where caught() puts what lies below the turret layer: shots, or pieces while a site's turret parts are caught. */
+    private Seq<Shot> below = shots;
     private static final java.util.Comparator<Shot> shotsByLayer = (a, b) -> Float.compare(a.z, b.z);
     /** The maps of the block being drawn again (null: catch nothing), and whether what it draws on the turret layer is wanted. */
     private ObjectMap<String, TextureRegion[]> catching;
@@ -197,6 +208,11 @@ public class Surfaces{
     }
     /** The kinds of unit that have a picture for at least one of their sprites. */
     private final ObjectMap<UnitType, UnitLook> looks = new ObjectMap<>();
+    /** The units' maps by sprite name (body, legs, weapons...), and how glossy their unit is: for the parts of a unit
+     * being put together in a factory or reconstructor (FactoryAssembly, ReconAssembly - the maker: "while it is made
+     * no normal map is on, it went bald") */
+    private final ObjectMap<String, TextureRegion[]> unitNamed = new ObjectMap<>();
+    private final ObjectFloatMap<String> unitShine = new ObjectFloatMap<>();
     /** The units in view that have pictures, lowest first (collectUnits), and the layers the game draws them on. */
     private final Seq<Unit> units = new Seq<>();
     private final FloatSeq unitLayers = new FloatSeq();
@@ -213,6 +229,7 @@ public class Surfaces{
     private int glossMaps;
 
     public void init(){
+        live = this;
         try{
             load();
         }catch(Throwable t){
@@ -655,6 +672,9 @@ public class Surfaces{
         Seq<Block> owners = new Seq<>();
         IntSeq kinds = new IntSeq(), which = new IntSeq();
         Seq<UnitType> unitOwners = new Seq<>();
+        Seq<String> unitNames = new Seq<>();
+        unitNamed.clear();
+        unitShine.clear();
         IntSeq unitKinds = new IntSeq(), unitSlots = new IntSeq(), unitWhich = new IntSeq();
         for(UnitType type : Vars.content.units()){
             String[] names = unitSprites(type);
@@ -664,6 +684,7 @@ public class Surfaces{
                     Fi file = find(kind, names[slot]);
                     if(file == null) continue;
                     unitOwners.add(type);
+                    unitNames.add(names[slot]);
                     unitKinds.add(kind);
                     unitSlots.add(slot);
                     unitWhich.add(read(kind, file, find(glossFolder, names[slot]), names[slot], null));
@@ -765,6 +786,10 @@ public class Surfaces{
                 else look.weapons[slot - unitWeapons] = of;
             }
             of[unitKinds.get(i)] = regions[unitWhich.get(i)];
+            TextureRegion[] named = unitNamed.get(unitNames.get(i));
+            if(named == null) unitNamed.put(unitNames.get(i), named = new TextureRegion[2]);
+            named[unitKinds.get(i)] = regions[unitWhich.get(i)];
+            unitShine.put(unitNames.get(i), look.gloss);
         }
         maps.clear();
         known.clear();
@@ -1411,7 +1436,7 @@ public class Surfaces{
         TextureRegion map = pair[first] != null ? pair[first] : pair[1 - first];
         if(map == null) return;
         // the buildings' picture is laid on just below the turret layer (Scene: shapePass), the heads' just above it
-        Seq<Shot> into = z < Layer.turret - 1f ? shots : catchHeads && z <= Layer.turret + headPassOffset ? headShots : null;
+        Seq<Shot> into = z < Layer.turret - 1f ? below : catchHeads && z <= Layer.turret + headPassOffset ? headShots : null;
         if(into == null) return;
         Shot shot = spare.isEmpty() ? new Shot() : spare.pop();
         shot.map = map;
@@ -1517,6 +1542,168 @@ public class Surfaces{
         Draw.color();
         return headShots.size;
     }
+
+    /** Start of a frame's site pieces (Assembly.draw, queue time): what was noted and never laid (no shape pass ran) goes back. */
+    void beginPieces(){
+        // (Assembly, FactoryAssembly and ReconAssembly all note pieces in the same frame: only the first one clears)
+        long frame = Core.graphics.getFrameId();
+        if(frame == piecesFrame) return;
+        piecesFrame = frame;
+        recycle(pieces);
+        armLines.clear();
+    }
+
+    private long piecesFrame = -1;
+    private final ObjectSet<String> toldParts = new ObjectSet<>();
+
+    /** The robot arms over construction sites (FactoryAssembly.arm): x1, y1, x2, y2, width per stroke. Wiped out of the
+     * picture of the surfaces after the pieces' maps are laid, so the unit's map under an arm does not shade the arm
+     * (the maker: "the normal map seems to be drawn over the robot arms"). */
+    private final FloatSeq armLines = new FloatSeq();
+
+    void armStroke(float x1, float y1, float x2, float y2, float width){
+        // (no shading pass to use them up - normal maps off: never more than a frame's worth)
+        if(armLines.size > 5 * 1024) armLines.clear();
+        armLines.add(x1, y1, x2, y2);
+        armLines.add(width);
+    }
+
+    /** Wipes the arms' strokes (to be called with a blend that clears what it covers). */
+    public int eraseArms(){
+        int n = armLines.size / 5;
+        if(n == 0) return 0;
+        Draw.color();
+        float[] a = armLines.items;
+        for(int i = 0; i < n; i++){
+            float x1 = a[i * 5], y1 = a[i * 5 + 1], x2 = a[i * 5 + 2], y2 = a[i * 5 + 3], w = a[i * 5 + 4];
+            Lines.stroke(w);
+            Lines.line(x1, y1, x2, y2);
+            Fill.circle(x1, y1, w / 2f);
+            Fill.circle(x2, y2, w / 2f);
+        }
+        armLines.clear();
+        return n;
+    }
+
+    public int pieceCount(){
+        return pieces.size;
+    }
+
+    private TextureRegion mapOf(Block owner, TextureRegion sprite){
+        if(!(sprite instanceof TextureAtlas.AtlasRegion named) || named.name == null) return null;
+        ObjectMap<String, TextureRegion[]> of = layers.get(owner);
+        TextureRegion[] pair = of == null ? null : of.get(named.name);
+        if(pair == null) return null;
+        return pair[first] != null ? pair[first] : pair[1 - first];
+    }
+
+    /**
+     * A piece of a construction site (Assembly.drawPart): the part [a0,a1] x [b0,b1] of sprite (fractions of it, a to the
+     * right, b up) drawn centred at (cx, cy), w x h, turned rot - noted with the same part of its map. fallback: a sprite
+     * of the same size whose map stands in when sprite has none (a turret's -preview: its body).
+     */
+    void piece(Block owner, TextureRegion sprite, TextureRegion fallback, float a0, float b0, float a1, float b1, float cx, float cy, float w, float h, float rot){
+        // see-through (falling in, lifting off) or laid on as light: not the surface (as caught())
+        if((Float.floatToRawIntBits(Draw.getColorPacked()) >>> 24 & 0xff) < 128 || Draw.getBlend() != Blending.normal) return;
+        TextureRegion map = mapOf(owner, sprite);
+        if(map == null && fallback != null && fallback.width == sprite.width && fallback.height == sprite.height) map = mapOf(owner, fallback);
+        if(map == null) return;
+        Shot s = spare.isEmpty() ? new Shot() : spare.pop();
+        float du = map.u2 - map.u, dv = map.v2 - map.v;
+        s.cut.texture = map.texture;
+        s.cut.u = map.u + du * a0;
+        s.cut.u2 = map.u + du * a1;
+        // (v is the image's top, as in Assembly.drawPart)
+        s.cut.v = map.v2 - dv * b1;
+        s.cut.v2 = map.v2 - dv * b0;
+        s.map = s.cut;
+        s.x = cx - w / 2f;
+        s.y = cy - h / 2f;
+        s.originX = w / 2f;
+        s.originY = h / 2f;
+        s.width = w;
+        s.height = h;
+        s.degrees = rot;
+        s.z = Draw.z();
+        s.shine = Gloss.of(owner);
+        pieces.add(s);
+    }
+
+    /**
+     * A part of a unit being put together (FactoryAssembly, ReconAssembly): the part [a0,a1] x [b0,b1] of sprite (fractions,
+     * a to the right, b up) drawn centred at (cx, cy), w x h (negative: mirrored), turned rot - noted with the same part
+     * of its unit's map, if it has one, as a site's piece.
+     */
+    void unitPiece(TextureRegion sprite, float a0, float b0, float a1, float b1, float cx, float cy, float w, float h, float rot){
+        if(!(sprite instanceof TextureAtlas.AtlasRegion named) || named.name == null) return;
+        TextureRegion[] pair = unitNamed.get(named.name);
+        // test profile only: which unit parts being put together have a map, once each, to the log
+        if(Core.settings.getBool("mshaders-test-surflog", false) && toldParts.add(named.name)) Log.info("unit part @: map @ (unit maps @, art @, looks @)", named.name, pair != null, unitNamed.size, ArtSwitch.on, looks.size);
+        if(pair == null) return;
+        if((Float.floatToRawIntBits(Draw.getColorPacked()) >>> 24 & 0xff) < 128 || Draw.getBlend() != Blending.normal) return;
+        TextureRegion map = pair[first] != null ? pair[first] : pair[1 - first];
+        if(map == null) return;
+        Shot s = spare.isEmpty() ? new Shot() : spare.pop();
+        float du = map.u2 - map.u, dv = map.v2 - map.v;
+        s.cut.texture = map.texture;
+        s.cut.u = map.u + du * a0;
+        s.cut.u2 = map.u + du * a1;
+        s.cut.v = map.v2 - dv * b1;
+        s.cut.v2 = map.v2 - dv * b0;
+        s.map = s.cut;
+        s.x = cx - w / 2f;
+        s.y = cy - h / 2f;
+        s.originX = w / 2f;
+        s.originY = h / 2f;
+        s.width = w;
+        s.height = h;
+        s.degrees = rot;
+        s.z = Draw.z();
+        s.shine = unitShine.get(named.name, 0.3f);
+        pieces.add(s);
+    }
+
+    /** A turret part of a site (Assembly), drawn once more with the catching brush: its sprites' maps noted as pieces. */
+    void catchPart(Block owner, DrawPart part, float x, float y, float rot){
+        ObjectMap<String, TextureRegion[]> of = layers.get(owner);
+        if(of == null || broken.contains(owner)) return;
+        Batch outer = Core.batch;
+        float z = Draw.z(), colour = Draw.getColorPacked(), sclX = Draw.xscl, sclY = Draw.yscl;
+        Blending blend = Draw.getBlend();
+        boolean muted = LightTap.muted;
+        catching = of;
+        catchHeads = false;
+        below = pieces;
+        shine = Gloss.of(owner);
+        Core.batch = catcher;
+        LightTap.muted = true;
+        try{
+            // (the catcher is a batch of its own: give it the layer, colour and blending the piece is drawn with)
+            Draw.z(z);
+            Draw.color(colour);
+            Draw.blend(blend);
+            part.draw(DrawPart.params.set(0f, 0f, 0f, 0f, 0f, 0f, x, y, rot));
+        }finally{
+            Core.batch = outer;
+            below = shots;
+            catching = null;
+            LightTap.muted = muted;
+            Draw.xscl = sclX;
+            Draw.yscl = sclY;
+        }
+    }
+
+    /** The maps of this frame's site pieces, over the rest (they are drawn above it: Layer.blockBuilding + 0.5). */
+    public int layPieces(){
+        int n = pieces.size;
+        if(n > 0){
+            lay(pieces);
+            Draw.color();
+        }
+        recycle(pieces);
+        return n;
+    }
+
 
     /** A picture drawn stretched (a negative stretch mirrors it) and turned about a point other than its middle (a mech's legs). */
     private void layer(TextureRegion map, float x, float y, float sclX, float sclY, float originX, float originY, float degrees){

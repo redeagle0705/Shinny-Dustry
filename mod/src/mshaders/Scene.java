@@ -879,6 +879,7 @@ public class Scene{
         Draw.blend(coverBlend);
         Draw.shader(normalShader);
         int drawn = surfaces.draw();
+        drawn += surfaces.pieceCount();   // (a screen with only construction sites on it is shaded too)
         Draw.flush();
         // what lies on those blocks (items on conveyors) is laid over them as small lumps of their own height, so they are lit as things on the belt instead of showing the belt's relief
         Draw.shader(itemShader);
@@ -893,7 +894,13 @@ public class Scene{
         Draw.blend(coverBlend);
         Draw.shader(normalShader);
         if(wiped > 0) surfaces.redrawOver();
+        surfaces.layPieces();
         Draw.flush();
+        // the robot arms over construction sites: their pixels hold no map (FactoryAssembly.arm)
+        Draw.shader();
+        Draw.blend(eraseBlend);
+        if(surfaces.eraseArms() > 0) Draw.flush();
+        Draw.blend(coverBlend);
         Draw.shader();
         Draw.blend(previous);
         Draw.sort(true);

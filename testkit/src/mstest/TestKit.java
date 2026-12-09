@@ -250,6 +250,10 @@ public class TestKit extends Mod{
     float[] lampPos, unitPos, hoverPos;
     float holdTime = -1f;
     float holdLand = -1f;
+    /** recon=: the reconstructor placed last and the share of its upgrade asked for; reconhold=true holds it there */
+    mindustry.world.blocks.units.Reconstructor.ReconstructorBuild reconPlaced;
+    float reconFraction;
+    boolean reconHold;
     int lastBuildX = -1, lastBuildY = -1;
     boolean holdSide;
     /** Where the test mass drivers stand (tile of the first one; 0 = none), and the angle their heads are held at. */
@@ -498,6 +502,10 @@ public class TestKit extends Mod{
                 // conveyors pick their animation frame from this clock while they are drawn
                 if(holdTime >= 0f) Time.time = holdTime;
                 if(holdLand >= 0f) Vars.renderer.landTime = holdLand;
+                if(reconHold && reconPlaced != null && reconPlaced.isValid() && reconPlaced.payload != null){
+                    reconPlaced.progress = ((mindustry.world.blocks.units.Reconstructor)reconPlaced.block).constructTime * reconFraction;
+                    reconPlaced.speedScl = 1f;
+                }
                 if(holdSide) holdItemsAtDrill();
                 for(int c = 0; c < crowd.size; c++){
                     if(crowd.get(c).isValid()){
@@ -1054,6 +1062,79 @@ public class TestKit extends Mod{
                 case "fog" -> Vars.state.rules.fog = Vars.state.rules.staticFog = Boolean.parseBoolean(v);
                 // haze=false: the map without the red haze of a scorching planet (the game draws it while this bit is set)
                 case "haze" -> Vars.state.rules.env = Boolean.parseBoolean(v) ? Vars.state.rules.env | mindustry.world.meta.Env.scorching : Vars.state.rules.env & ~mindustry.world.meta.Env.scorching;
+                case "icons" -> {
+                    // icons=BLOCK+BLOCK: each block's generated icon layers, and a turret's drawer parts
+                    for(String name : v.split("[+]")){
+                        var block = Vars.content.block(name);
+                        if(block == null){ line("  no such block: " + name); continue; }
+                        var sb = new StringBuilder("  " + name + ": ");
+                        for(var r : block.getGeneratedIcons()) sb.append(r instanceof arc.graphics.g2d.TextureAtlas.AtlasRegion a ? a.name : String.valueOf(r)).append(' ').append(r.width).append('x').append(r.height).append(", ");
+                        if(block instanceof mindustry.world.blocks.defense.turrets.Turret t && t.drawer instanceof mindustry.world.draw.DrawTurret dt){
+                            sb.append(" | parts ").append(dt.parts.size).append(':');
+                            for(var p : dt.parts) sb.append(' ').append(p.getClass().getSimpleName()).append(p instanceof mindustry.entities.part.RegionPart rp ? "(" + rp.suffix + ", mirror " + rp.mirror + ", regions " + (rp.regions == null ? 0 : rp.regions.length) + ")" : "");
+                            sb.append(" | preview ").append(dt.preview != null && dt.preview.found()).append(" base ").append(dt.base != null && dt.base.found());
+                        }
+                        line(sb.toString());
+                    }
+                }
+                case "factory" -> {
+                    // factory=BLOCK@DX:DY@FRACTION: a unit factory DX,DY tiles from the core, making its first unit, that
+                    // far along (it is not powered or fed: only how it looks part made)
+                    String[] a = v.split("@");
+                    var core = Vars.player.team().core();
+                    var block = Vars.content.block(a[0]);
+                    if(core == null || !(block instanceof mindustry.world.blocks.units.UnitFactory uf)){
+                        line("  no core or no such unit factory: " + a[0]);
+                    }else{
+                        int tx = core.tileX() + Integer.parseInt(a[1].split(":")[0]), ty = core.tileY() + Integer.parseInt(a[1].split(":")[1]);
+                        for(int dx = -2; dx <= block.size + 1; dx++) for(int dy = -2; dy <= block.size + 1; dy++){
+                            var t = Vars.world.tile(tx + dx - 1, ty + dy - 1);
+                            if(t != null && t.build == null && t.block() != Blocks.air) t.setAir();
+                        }
+                        var t = Vars.world.tile(tx, ty);
+                        if(t != null && t.build == null) t.setBlock(block, Vars.player.team(), 1);
+                        if(t != null && t.build instanceof mindustry.world.blocks.units.UnitFactory.UnitFactoryBuild b){
+                            // (a fourth part picks the plan: factory=BLOCK@DX:DY@FRACTION@PLAN)
+                            b.currentPlan = a.length > 3 ? Integer.parseInt(a[3]) : 0;
+                            b.progress = uf.plans.get(b.currentPlan).time * Float.parseFloat(a.length > 2 ? a[2] : "0.5");
+                            b.speedScl = 1f;
+                            line("  " + a[0] + " at " + tx + "," + ty + " making " + uf.plans.get(b.currentPlan).unit.name + ", " + b.fraction());
+                        }else line("  could not place " + a[0]);
+                    }
+                }
+                case "recon" -> {
+                    // recon=BLOCK@DX:DY@FRACTION@UNIT: a reconstructor DX,DY tiles from the core, upgrading a UNIT put in
+                    // it, that far along (not powered: only how it looks part done)
+                    String[] a = v.split("@");
+                    var core = Vars.player.team().core();
+                    var block = Vars.content.block(a[0]);
+                    var type = a.length > 3 ? Vars.content.unit(a[3]) : null;
+                    if(core == null || !(block instanceof mindustry.world.blocks.units.Reconstructor rc) || type == null){
+                        line("  no core, no such reconstructor or unit: " + v);
+                    }else{
+                        int tx = core.tileX() + Integer.parseInt(a[1].split(":")[0]), ty = core.tileY() + Integer.parseInt(a[1].split(":")[1]);
+                        for(int dx = -3; dx <= block.size + 2; dx++) for(int dy = -3; dy <= block.size + 2; dy++){
+                            var t = Vars.world.tile(tx + dx - 1, ty + dy - 1);
+                            if(t != null && t.build == null && t.block() != Blocks.air) t.setAir();
+                        }
+                        var t = Vars.world.tile(tx, ty);
+                        if(t != null && t.build == null) t.setBlock(block, Vars.player.team(), 1);
+                        if(t != null && t.build instanceof mindustry.world.blocks.units.Reconstructor.ReconstructorBuild b){
+                            b.payload = new mindustry.world.blocks.payloads.UnitPayload(type.create(b.team));
+                            b.payVector.setZero();
+                            b.payRotation = b.rotdeg();
+                            b.progress = rc.constructTime * Float.parseFloat(a[2]);
+                            b.speedScl = 1f;
+                            reconPlaced = b;
+                            reconFraction = Float.parseFloat(a[2]);
+                            line("  " + a[0] + " at " + tx + "," + ty + " upgrading " + type.name + " -> " + b.upgrade(type) + ", constructing " + b.constructing() + ", " + b.progress / rc.constructTime);
+                        }else line("  could not place " + a[0]);
+                    }
+                }
+                // reconhold=true: every update put the reconstructor placed by recon= back at its asked share, working
+                // full speed (speedScl 1), so the shots show it as it looks while it runs (unpowered, its speed falls to
+                // 0: a cold band, a dim blueprint)
+                case "reconhold" -> reconHold = Boolean.parseBoolean(v);
                 case "buildat" -> {
                     // buildat=BLOCK@DX:DY: the player's unit builds that block DX,DY tiles from the core (the unit put
                     // 4 tiles below it, the core filled with every item); buildat=break@DX:DY breaks what stands there
@@ -1072,7 +1153,7 @@ public class TestKit extends Mod{
                         int tx = core.tileX() + Integer.parseInt(a[1].split(":")[0]), ty = core.tileY() + Integer.parseInt(a[1].split(":")[1]);
                         unit.set(tx * Vars.tilesize, (ty - 4) * Vars.tilesize);
                         unit.rotation = 90f;
-                        var plan = a[0].equals("break") ? new mindustry.entities.units.BuildPlan(tx, ty) : new mindustry.entities.units.BuildPlan(tx, ty, 0, Vars.content.block(a[0]));
+                        var plan = a[0].equals("break") ? new mindustry.entities.units.BuildPlan(tx, ty) : new mindustry.entities.units.BuildPlan(tx, ty, a.length > 2 ? Integer.parseInt(a[2]) : 0, Vars.content.block(a[0]));
                         lastBuildX = tx; lastBuildY = ty;
                         unit.clearBuilding();
                         unit.updateBuilding = true;
@@ -1507,6 +1588,21 @@ public class TestKit extends Mod{
                     }
                     line("  jam: " + n + " factories");
                 }
+                case "unitat" -> {
+                    // unitat=UNIT@DX:DY@ROT: a unit of ours standing DX,DY tiles from the core, facing ROT degrees (to
+                    // set beside something drawn the same way: a unit put together in a factory)
+                    String[] a = v.split("@");
+                    var core = Vars.player.team().core();
+                    var type = Vars.content.unit(a[0]);
+                    if(core != null && type != null){
+                        float ux = (core.tileX() + Float.parseFloat(a[1].split(":")[0])) * Vars.tilesize, uy = (core.tileY() + Float.parseFloat(a[1].split(":")[1])) * Vars.tilesize;
+                        var u = type.spawn(Vars.player.team(), ux, uy);
+                        u.rotation = a.length > 2 ? Float.parseFloat(a[2]) : 90f;
+                        if(u instanceof mindustry.gen.Mechc m) m.baseRotation(u.rotation);
+                        lastUnit = u;
+                        line("  " + a[0] + " standing at " + ux + "," + uy);
+                    }
+                }
                 case "unit" -> {
                     var type = Vars.content.unit(v);
                     if(unitPos != null && type != null) lastUnit = type.spawn(Vars.player.team(), unitPos[0], unitPos[1]);
@@ -1834,6 +1930,28 @@ public class TestKit extends Mod{
                     if(tt != null) tt.setBlock(Blocks.largeShieldProjector, team, 0);
                     camSet = true;
                     line("  large shield projector at " + bx + "," + by);
+                }
+                case "shieldgrid" -> {
+                    // shieldgrid=COLSxROWS@SPACING: a grid of force projectors around the camera's middle, SPACING tiles
+                    // apart (more shields in view than the shield shader keeps)
+                    String[] a = v.split("@");
+                    String[] cr = a[0].split("x");
+                    int cols = Integer.parseInt(cr[0]), rows = Integer.parseInt(cr[1]), gap = a.length > 1 ? Integer.parseInt(a[1]) : 6;
+                    var team = Vars.player.team();
+                    Vars.state.rules.teams.get(team).cheat = true;
+                    int cx = (int)(camX / Vars.tilesize), cy = (int)(camY / Vars.tilesize);
+                    for(int i = 0; i < cols; i++){
+                        for(int j = 0; j < rows; j++){
+                            int x = cx + (int)((i - (cols - 1) / 2f) * gap), y = cy + (int)((j - (rows - 1) / 2f) * gap);
+                            for(int dx = -1; dx <= 1; dx++) for(int dy = -1; dy <= 1; dy++){
+                                var t = Vars.world.tile(x + dx, y + dy);
+                                if(t != null && t.block() != Blocks.air) t.setAir();
+                            }
+                            var t = Vars.world.tile(x, y);
+                            if(t != null) t.setBlock(Blocks.forceProjector, team, 0);
+                        }
+                    }
+                    line("  shield grid " + cols + "x" + rows + " gap " + gap);
                 }
                 case "shields2" -> {
                     // a second force projector 7 tiles right of the first: two shields that merge

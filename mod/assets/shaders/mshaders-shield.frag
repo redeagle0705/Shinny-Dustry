@@ -24,11 +24,12 @@ uniform sampler2D u_backdrop;   // the world right before the shields (half size
 uniform float u_refract;    // 0 = none
 uniform float u_sheen;      // 0 = the game's stripes; above 0: waves of light now and then instead, this strong
 uniform float u_crack;      // how strongly cracks show, 0 = none
-uniform float u_hurt[8];
-uniform float u_pxw;        // world units per screen pixel (large when zoomed far out)    // how much of each shield in u_shields is used up, 0 = whole .. 1 = about to break
-uniform vec2 u_sides[8];    // the shape of each shield in u_shields: how many sides, the angle of its first corner (degrees)
-uniform vec4 u_shields[8];  // the shields in view: x, y, radius in world units, a number of their own 1 .. 2 (0 = not in use)
-uniform vec4 u_starts[8];   // shields that have just come on: x, y in world units, age in ticks, full radius (0 = not in use)
+uniform float u_pxw;        // world units per screen pixel (large when zoomed far out)
+// How many shields in view the arrays below hold (Shields.inViewKept); they come first, the rest are 0.
+#define MAX_SHIELDS 32
+uniform vec4 u_shields[MAX_SHIELDS];  // the shields in view: x, y, radius in world units, a number of their own 1 .. 2 (0 = not in use)
+uniform vec4 u_info[MAX_SHIELDS];     // of each: how many sides, the angle of its first corner (degrees), how much is used up (0 = whole .. 1 = about to break)
+uniform vec4 u_starts[MAX_SHIELDS];   // shields that have just come on: x, y in world units, age in ticks, full radius (0 = not in use)
 
 varying vec2 v_texCoords;
 
@@ -168,17 +169,18 @@ void main(){
     vec4 mine = vec4(0.0);
     vec2 form = vec2(6.0, 0.0);
     float used = 0.0;
-    if(u_sheen > 0.001 || u_crack > 0.001 || u_bubble > 0.001){
+    // (always: the turning on below needs to know whose cell this is too)
+    {
         float best = 1e9;
-        for(int k = 0; k < 8; k++){
+        for(int k = 0; k < MAX_SHIELDS; k++){
             vec4 s = u_shields[k];
-            if(s.w < 0.5) continue;
+            if(s.w < 0.5) break;
             float d = length(coords - s.xy);
             if(d < s.z + 2.0 && d / s.z < best){
                 best = d / s.z;
                 mine = s;
-                used = u_hurt[k];
-                form = u_sides[k];
+                used = u_info[k].z;
+                form = u_info[k].xy;
             }
         }
     }
@@ -216,9 +218,13 @@ void main(){
     // each with a flash. A cell not on yet is not drawn - only the outline is there.
     float lit = 0.0;
     vec2 cellAt = hexCentre(coords, 5.2);
-    for(int k = 0; k < 8; k++){
+    for(int k = 0; k < MAX_SHIELDS; k++){
         vec4 s = u_starts[k];
         if(s.w < 0.5) continue;
+        // only the cells of the shield that is coming on: a cell of a neighbour already on, under its reach, stays on
+        // (with many shields side by side coming on, each had punched holes in the others - the maker: "past a
+        // certain number of shields the shading goes odd")
+        if(mine.w > 0.5 && length(mine.xy - s.xy) > 1.0) continue;
         float d = length(cellAt - s.xy) / s.w;
         if(d > 1.2) continue;
         float h = fract(sin(dot(cellAt, vec2(12.9898, 78.233))) * 43758.5453);
@@ -308,12 +314,14 @@ void main(){
     float faceDepth = -1e9, apothem = 1.0;
     vec2 out2 = vec2(0.0);
     if(u_bubble > 0.001){
-        for(int k = 0; k < 8; k++){
+        for(int k = 0; k < MAX_SHIELDS; k++){
             vec4 sh = u_shields[k];
-            if(sh.w < 0.5) continue;
-            vec2 f = u_sides[k];
-            float sides = max(f.x, 3.0), step = 6.2831853 / sides;
+            if(sh.w < 0.5) break;
             vec2 q = coords - sh.xy;
+            // too far off to pass the -3 below, or to beat one that does: skip the trig
+            if(length(q) > sh.z + 6.0) continue;
+            vec2 f = u_info[k].xy;
+            float sides = max(f.x, 3.0), step = 6.2831853 / sides;
             // the side this point faces: its edge lies between corner n and corner n + 1
             float n = floor((atan(q.y, q.x) - radians(f.y)) / step);
             float facing = radians(f.y) + (n + 0.5) * step;
@@ -327,7 +335,9 @@ void main(){
             }
         }
     }
-    if(u_bubble > 0.001 && faceDepth > -1e8){
+    // (only inside one of the shields listed: a point of a shield left out of the list - more in view than it holds -
+    // is not cut with the faces of another shield far off)
+    if(u_bubble > 0.001 && faceDepth > -3.0){
         // how far out, as a share of the distance from the middle to that edge (1 at the edge)
         float t = 1.0 - faceDepth / apothem;
         // the ring: a broad flat top, then faces tilted ever more steeply near the rim - a cut edge, like a jewel's

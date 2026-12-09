@@ -864,6 +864,8 @@ class MenuWorld{
             Draw.sort(false);
             Draw.shader();
             Draw.color();
+            // (an upgrade drawn here may have been left with its progress held full: ReconAssembly)
+            ReconAssembly.restore();
             if(mshaders.Scene.active != null) mshaders.Scene.active.abort();
         }catch(Throwable t){
             Log.err("[mshaders] the menu could not tidy up after a failed drawing", t);

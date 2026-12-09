@@ -29,10 +29,11 @@ public class ShaderMod extends Mod{
     smokeShadowsOn = "mshaders-smoke-shadows", smokeShadowsStrength = "mshaders-smoke-shadows-strength",
     cutawayStyle = "mshaders-cutaway", cutawaySize = "mshaders-cutaway-size",
     statusesOn = "mshaders-statuses", statusesStrength = "mshaders-statuses-strength",
+    abilitiesOn = "mshaders-abilities", abilitiesMode = "mshaders-abilities-mode", abilitiesStrength = "mshaders-abilities-strength",
     pulsesOn = "mshaders-pulses", pulsesWave = "mshaders-pulses-wave", pulsesHaze = "mshaders-pulses-haze",
     lightningMode = "mshaders-lightning", lightningFlash = "mshaders-lightning-flash", burnMode = "mshaders-burning",
     coresOn = "mshaders-cores", vaporOn = "mshaders-vapor", vaporStrength = "mshaders-vapor-strength",
-    shotsOn = "mshaders-shots", shotsFlash = "mshaders-shots-flash", shotsGlow = "mshaders-shots-glow", shotsWave = "mshaders-shots-wave", shotsCharge = "mshaders-shots-charge", interceptsOn = "mshaders-intercepts", healsOn = "mshaders-heals", buildsOn = "mshaders-builds",
+    shotsOn = "mshaders-shots", shotsFlash = "mshaders-shots-flash", shotsGlow = "mshaders-shots-glow", shotsWave = "mshaders-shots-wave", shotsCharge = "mshaders-shots-charge", interceptsOn = "mshaders-intercepts", healsOn = "mshaders-heals", buildsOn = "mshaders-builds", constructOn = ConstructFx.setting, assembleOn = Assembly.setting,
     blastsOn = "mshaders-blasts", blastsShock = "mshaders-blasts-shock", blastsFlash = "mshaders-blasts-flash", blastsScorch = "mshaders-blasts-scorch", blastsScorchTime = "mshaders-blasts-scorch-time", blastsDust = "mshaders-blasts-dust", blastsBounce = "mshaders-blasts-bounce", sunAngle = "mshaders-sun-angle",
     lightsOn = "mshaders-lights", lightsStrength = "mshaders-lights-strength", darkDepth = "mshaders-dark-depth", lightsColor = "mshaders-lights-color", lightsMoving = "mshaders-lights-moving", lightsMax = "mshaders-lights-max", lightsDetail = "mshaders-lights-detail", lightsAir = "mshaders-lights-air", lampHeight = "mshaders-lamp-height", lightsShots = "mshaders-lights-shots", shotShadows = "mshaders-shot-shadows", lightsGround = "mshaders-lights-ground", lightsUnits = "mshaders-lights-units", lightsUnitsDepth = "mshaders-lights-units-depth", lightsCluster = "mshaders-lights-cluster",
     // found, not listed: the slider appears once a thorium reactor has blown up in view (LightTap.reactorBoost)
@@ -96,13 +97,13 @@ public class ShaderMod extends Mod{
             normalsOn, true, normalsStrength, 100, normalsMetal, 100, normalsHeight, true, normalsOwnLight, false, normalsOwnBlock, false, lightFromUnits, true, lightFromCores, true, boostersOn, true, boostersTint, true, boostersBreath, 100, boostersFlicker, 100, devWatch, false, devButton, false, devGlossTable, false, devClock, false, devRts, false, devSquares, true,
             shieldsOn, true, shieldsBubble, 100, shieldsRipple, 100, shieldsLight, 100, shieldsHex, 100, shieldsRefract, 100, shieldsTurns, true, shieldsSheen, 100, shieldsCrack, 100,
             pulsesOn, true, pulsesWave, 100, pulsesHaze, 100,
-            statusesOn, true, statusesStrength, 100,
+            statusesOn, true, statusesStrength, 100, abilitiesOn, true, abilitiesMode, 2, abilitiesStrength, 100,
             cutawayStyle, 1, cutawaySize, 100, orePeekOn, true, weatherOn, true, weatherStrength, 100, weatherRain, 100, weatherSnow, 100, weatherSand, 100, weatherSpore, 100, weatherSnowPile, 100, weatherSandPile, 100, weatherSporePile, 100, weatherFog, 100, wetOn, true, cloudsOn, false, cloudsStrength, 100, heatOn, true, heatStrength, 100, beamsOn, true, hitHeatOn, true, hitHeatStrength, 100, artOn, true, tracksOn, true, tracksStrength, 100, wakesOn, true, wakesStrength, 100, dayCampaign, true, dayOwn, false, dayMinutes, 12, dayTint, 100, smokeShadowsOn, true, smokeShadowsStrength, 100,
             powerOn, true, powerStrength, 100, factoriesOn, true,
             lightningMode, 1, lightningFlash, 100, burnMode, 1,
             fireOn, true, menuWorldOn, true, menuOwnSectors, true,
             coresOn, true, vaporOn, true, vaporStrength, 100,
-            shotsOn, true, shotsFlash, 100, shotsGlow, 100, shotsWave, 100, shotsCharge, 100, interceptsOn, true, healsOn, true, buildsOn, true,
+            shotsOn, true, shotsFlash, 100, shotsGlow, 100, shotsWave, 100, shotsCharge, 100, interceptsOn, true, healsOn, true, buildsOn, true, constructOn, true, assembleOn, true,
             blastsOn, true, blastsShock, 100, blastsFlash, 100, blastsScorch, 100, blastsScorchTime, 5, blastsDust, 100, blastsBounce, true,
             motionOn, false, motionFast, true, motionStrength, 100,
             glassOn, true, glassStrength, 100,
@@ -168,7 +169,12 @@ public class ShaderMod extends Mod{
             Log.info("[mshaders] big shots with a flash and a blast front: @", ShotFx.install());
             Log.info("[mshaders] point defence beams drawn anew: @", Intercepts.install());
             Log.info("[mshaders] repair beams: @", Heals.install());
+            Log.info("[mshaders] ability dials (timers read): @", Abilities.install());
             Log.info("[mshaders] build beams: @", Builds.install());
+            ConstructFx.init();
+            Log.info("[mshaders] pieces snapping on: @", Assembly.install());
+            Log.info("[mshaders] units put together in their factory: @", FactoryAssembly.install());
+            Log.info("[mshaders] construction printed bottom-up: blocks @, units @", ConstructFx.fancyBlock != null, ConstructFx.fancyUnit != null);
             Log.info("[mshaders] vapour trails of flying units: @", VaporTrails.install());
             Log.info("[mshaders] spinning cores in the rings of units: @", UnitCores.install());
             Log.info("[mshaders] smoke effects with a shadow: @", SmokeShadows.install());
@@ -290,9 +296,14 @@ public class ShaderMod extends Mod{
             f.slider(cutawaySize, 100, 50, 200, 10, i -> i + "%");
             f.check(statusesOn, true);
             f.slider(statusesStrength, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
+            f.check(abilitiesOn, true);
+            f.slider(abilitiesMode, 2, 0, 2, 1, i -> Core.bundle.get("mshaders.abilities-mode." + i));
+            f.slider(abilitiesStrength, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
             f.check(coresOn, true);
             f.check(healsOn, true);
             f.check(buildsOn, true);
+            f.check(constructOn, true);
+            f.check(assembleOn, true);
             f.check(vaporOn, true);
             f.slider(vaporStrength, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
 
@@ -558,7 +569,7 @@ public class ShaderMod extends Mod{
      * smear more once it is back on). The potato preset turns them all off.
      */
     static final String[] mainSwitches = {liquidsOn, waterOn, iceOn, floorsOn, reflectOn, shadowOn, lightsOn, glintOn, normalsOn,
-        boostersOn, shieldsOn, pulsesOn, statusesOn, orePeekOn, weatherOn, wetOn, cloudsOn, heatOn, beamsOn, fireOn, menuWorldOn,
+        boostersOn, shieldsOn, pulsesOn, statusesOn, abilitiesOn, orePeekOn, weatherOn, wetOn, cloudsOn, heatOn, beamsOn, fireOn, menuWorldOn,
         hitHeatOn, tracksOn, wakesOn, dayCampaign, dayOwn, smokeShadowsOn, powerOn, factoriesOn, blastsOn, shotsOn, interceptsOn, vaporOn, coresOn, motionOn, glassOn, postOn,
         lightsUnits, shotShadows, lightFromUnits, lightFromCores};
 

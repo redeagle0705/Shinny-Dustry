@@ -121,9 +121,20 @@ public class FurnaceFire extends DrawFlame{
         Draw.alpha(w);
         if(top != null && top.found()) Draw.rect(top, build.x, build.y);
         float x = build.x + flameX, y = build.y + flameY;
-        float t = Time.time, seed = build.id * 13.7f % 100f;
-        float f = flicker(t, seed), r = Math.max(flameRadius, 1.5f);
+        float seed = build.id * 13.7f % 100f, r = Math.max(flameRadius, 1.5f);
         tone(c1, w);
+        flame(x, y, r, w, seed, c1);
+        // now and then a spark
+        if(!Vars.state.isPaused() && w > 0.3f && Mathf.chanceDelta(0.03f * w)) spark.at(x + Mathf.range(r * 0.5f), y + Mathf.range(r * 0.5f), Mathf.random(360f));
+    }
+
+    /** The fire itself at (x, y), radius r, heat w, in colour col (tone): the glow, three wavering tongues and the
+     * hot core, additive. (Also the welding torch's flame on the factory arms - the maker: "use the smelter's light
+     * just as it is".) */
+    static void flame(float x, float y, float r, float w, float seed, Color col){
+        if(soft == null) soft = Core.atlas.find("circle-shadow");
+        float t = Time.time, f = flicker(t, seed);
+        c1.set(col);
         Draw.blend(Blending.additive);
         // the glow round it
         Draw.color(c1, 0.28f * w * f);
@@ -142,8 +153,17 @@ public class FurnaceFire extends DrawFlame{
         Draw.rect(soft, x, y, cs, cs);
         Draw.blend();
         Draw.reset();
-        // now and then a spark
-        if(!Vars.state.isPaused() && w > 0.3f && Mathf.chanceDelta(0.03f * w)) spark.at(x + Mathf.range(r * 0.5f), y + Mathf.range(r * 0.5f), Mathf.random(360f));
+    }
+
+    /** A furnace's fire colour (DrawFlame's own default flame colour) at full heat, for the welding torch. */
+    private static final Color furnaceFlame = Color.valueOf("ffc999");
+
+    static Color weldTone(Color out){
+        return out.set(furnaceFlame).lerp(fire, 0.7f);
+    }
+
+    static float flickerAt(float seed){
+        return flicker(Time.time, seed);
     }
 
     @Override

@@ -110,7 +110,9 @@ public class Builds{
             var blk = plan.breaking ? tile.block() : plan.block;
             if(tile.build instanceof ConstructBlock.ConstructBuild cb && cb.current != null) blk = cb.current;
             int rot = blk.rotate ? (tile.build != null ? tile.build.rotation : plan.rotation) : 0;
-            beam(sx, sy, plan.drawx(), plan.drawy(), size * Vars.tilesize, Mathf.clamp(progress), plan.breaking, u.buildAlpha, u.id, blk.fullIcon, rot);
+            boolean shaded = tile.build instanceof ConstructBlock.ConstructBuild && ConstructFx.blocksActive();
+            if(shaded) progress = Assembly.headProgress(blk, Mathf.clamp(progress));
+            beam(sx, sy, plan.drawx(), plan.drawy(), size * Vars.tilesize, Mathf.clamp(progress), plan.breaking, u.buildAlpha, u.id, blk.fullIcon, rot, shaded);
         });
         Draw.blend(Blending.normal);
         Draw.reset();
@@ -118,7 +120,7 @@ public class Builds{
     }
 
     private static void beam(float sx, float sy, float bx, float by, float side, float progress, boolean breaking, float k, int seed,
-                             TextureRegion icon, int rot){
+                             TextureRegion icon, int rot, boolean shaded){
         // (only near the screen)
         float cx = Core.camera.position.x, cy = Core.camera.position.y, hw = Core.camera.width / 2f + 60f, hh = Core.camera.height / 2f + 60f;
         if(Math.max(sx, bx) < cx - hw || Math.min(sx, bx) > cx + hw || Math.max(sy, by) < cy - hh || Math.min(sy, by) > cy + hh) return;
@@ -159,10 +161,10 @@ public class Builds{
         if(hasBeam){
             nx = -(hy - sy) / len;
             ny = (hx - sx) / len;
-            float bowX = lagX * 0.6f, perp = bowX * nx;
-            float extra = 1.5f * Mathf.clamp(perp, -1f, 1f);
-            ctx = (sx + hx) / 2f + bowX + nx * extra;
-            cty = (sy + hy) / 2f + ny * extra;
+            // straight, no bow behind the head (the maker, of players laughing at the beam squirming: "a straight
+            // line might be better")
+            ctx = (sx + hx) / 2f;
+            cty = (sy + hy) / 2f;
             for(int i = 0; i <= 12; i++){
                 float s = i / 12f;
                 bz[i * 2] = bez(sx, ctx, hx, s);
@@ -171,7 +173,7 @@ public class Builds{
         }
 
         // ghost of the block above the line (what is still to come / what is already gone)
-        boolean ghost = unbuilt > 0.01f && icon != null && icon.found();
+        boolean ghost = !shaded && unbuilt > 0.01f && icon != null && icon.found();
         TextureRegion gr = null;
         float gw = 0f, gh = 0f, gy = 0f, gshift = 0f, gk = 1f;
         if(ghost){

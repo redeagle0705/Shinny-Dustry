@@ -56,21 +56,32 @@ public class Shields{
     private static ShieldShader original, ours;
 
     /** Shields that have just come on: x, y, the time, the full radius. */
-    private static final int startsKept = 8;
+    // (as many as the shields in view: many coming on at once - a save loaded, the power back - all turn on; must
+    // match MAX_SHIELDS in mshaders-shield.frag)
+    private static final int startsKept = 32;
     private static final float[] startX = new float[startsKept], startY = new float[startsKept], startAt = new float[startsKept], startR = new float[startsKept];
+    // the unit a start belongs to (-1 = a building): a unit walks on while its field comes on, and the start goes with it
+    private static final int[] startUnit = new int[startsKept];
     private static int nextStart;
     private static final float[] startUniforms = new float[startsKept * 4];
     /** Whether each force projector (by building id) and each unit's force field (by unit id) was up when last looked at. */
     private static final IntMap<Boolean> buildsUp = new IntMap<>(), unitsUp = new IntMap<>();
 
-    /** The shields in view this frame, for the waves of light: x, y, radius, a number of its own; at most 8. */
-    private static final int inViewKept = 8;
+    /** The shields in view this frame, for the waves of light, the cracks and the cut-stone faces: x, y, radius, a number
+     * of its own; at most 32 (it was 8: with more on screen, the ones left out were shaded with the faces of others - the
+     * maker: "past a certain number of shields the shading goes odd"). Must match MAX_SHIELDS in mshaders-shield.frag. */
+    private static final int inViewKept = 32;
     private static final float[] inView = new float[inViewKept * 4];
-    /** How much of each of those shields is used up: 0 = whole, 1 = about to break (for the cracks). */
-    private static final float[] hurt = new float[inViewKept];
-    /** The shape of each: how many sides, and the angle of its first corner (degrees), as the game draws it (Fill.poly). */
-    private static final float[] shapes = new float[inViewKept * 2];
+    /** The rest of each: how many sides and the angle of its first corner (degrees), as the game draws it (Fill.poly);
+     * how much of it is used up, 0 = whole, 1 = about to break (for the cracks). */
+    private static final float[] info = new float[inViewKept * 4];
     private static int inViewCount;
+    /** Every shield found in view (x, y, radius, number, sides, angle, used, distance to the view's middle): more than
+     * inViewKept of them - the ones nearest the middle are kept. */
+    private static final FloatSeq found = new FloatSeq();
+    private static int foundSides;
+    private static float foundAngle;
+    private static final int stride = 8;
 
     /** The side of a cell of the honeycomb, world units: the same as in mshaders-shield.frag (hexLine). */
     static final float cell = 5.2f;
@@ -122,6 +133,13 @@ public class Shields{
                     for(int i = 0; i < startsKept; i++){
                         float age = Time.time - startAt[i];
                         boolean live = turns && startR[i] > 0f && age >= 0f && age < 60f;
+                        if(live && startUnit[i] >= 0){
+                            Unit u = Groups.unit.getByID(startUnit[i]);
+                            if(u != null){
+                                startX[i] = u.x;
+                                startY[i] = u.y;
+                            }
+                        }
                         startUniforms[i * 4] = startX[i];
                         startUniforms[i * 4 + 1] = startY[i];
                         startUniforms[i * 4 + 2] = age;
@@ -130,11 +148,10 @@ public class Shields{
                     if(hasUniform("u_starts[0]") || hasUniform("u_starts")) setUniform4fv("u_starts", startUniforms, 0, startsKept * 4);
                     setUniformf("u_sheen", on ? ShaderMod.percent(ShaderMod.shieldsSheen, 100) : 0f);
                     for(int i = inViewCount * 4; i < inView.length; i++) inView[i] = 0f;
-                    for(int i = inViewCount; i < hurt.length; i++) hurt[i] = 0f;
+                    for(int i = inViewCount * 4; i < info.length; i++) info[i] = 0f;
                     setUniformf("u_crack", on ? ShaderMod.percent(ShaderMod.shieldsCrack, 100) : 0f);
                     setUniformf("u_pxw", Core.camera.width / Math.max(Core.graphics.getWidth(), 1));
-                    if(hasUniform("u_hurt[0]") || hasUniform("u_hurt")) setUniform1fv("u_hurt", hurt, 0, inViewKept);
-                    if(hasUniform("u_sides[0]") || hasUniform("u_sides")) setUniform2fv("u_sides", shapes, 0, inViewKept * 2);
+                    if(hasUniform("u_info[0]") || hasUniform("u_info")) setUniform4fv("u_info", info, 0, inViewKept * 4);
                     if(hasUniform("u_shields[0]") || hasUniform("u_shields")) setUniform4fv("u_shields", inView, 0, inViewKept * 4);
                 }
             };
@@ -200,7 +217,7 @@ public class Shields{
     }
 
     /**
-     * The shields in view, for the waves of light and the cracks (u_shields, u_hurt): force projectors, then units with
+     * The shields in view, for the waves of light and the cracks (u_shields, u_info): force projectors, then units with
      * a force field. How much of a shield is used up: a projector's buildup out of what it holds, a unit's shield out
      * of its most.
      */
@@ -220,9 +237,43 @@ public class Shields{
 
     private static void findInView(){
         inViewCount = 0;
+        found.clear();
+        collect();
+        // the nearest to the middle of the view first, as many as there is room for
+        int n = found.size / stride;
+        float[] f = found.items;
+        float cx = Core.camera.position.x, cy = Core.camera.position.y;
+        for(int i = 0; i < n; i++) f[i * stride + 7] = Mathf.dst(f[i * stride], f[i * stride + 1], cx, cy) - f[i * stride + 2];
+        int keep = Math.min(n, inViewKept);
+        for(int k = 0; k < keep; k++){
+            if(n > inViewKept){
+                int best = k;
+                for(int i = k + 1; i < n; i++) if(f[i * stride + 7] < f[best * stride + 7]) best = i;
+                if(best != k){
+                    for(int j = 0; j < stride; j++){
+                        float t = f[k * stride + j];
+                        f[k * stride + j] = f[best * stride + j];
+                        f[best * stride + j] = t;
+                    }
+                }
+            }
+            int s = k * stride;
+            inView[k * 4] = f[s];
+            inView[k * 4 + 1] = f[s + 1];
+            inView[k * 4 + 2] = f[s + 2];
+            inView[k * 4 + 3] = f[s + 3];
+            info[k * 4] = f[s + 4];
+            info[k * 4 + 1] = f[s + 5];
+            info[k * 4 + 2] = f[s + 6];
+            info[k * 4 + 3] = 0f;
+        }
+        inViewCount = keep;
+    }
+
+    private static void collect(){
         if(!Core.settings.getBool(ShaderMod.shieldsOn, true)
             || (ShaderMod.percent(ShaderMod.shieldsSheen, 100) <= 0f && ShaderMod.percent(ShaderMod.shieldsCrack, 100) <= 0f
-                && ShaderMod.percent(ShaderMod.shieldsBubble, 100) <= 0f)) return;
+                && ShaderMod.percent(ShaderMod.shieldsBubble, 100) <= 0f && !turnsOn())) return;
         Rect view = Core.camera.bounds(Tmp.r3);
         for(TeamData data : Vars.state.teams.present){
             for(var build : Vars.indexer.getFlagged(data.team, BlockFlag.shield)){
@@ -268,20 +319,14 @@ public class Shields{
     }
 
     private static void shape(int sides, float rotation){
-        if(inViewCount >= inViewKept) return;
-        shapes[inViewCount * 2] = sides;
-        shapes[inViewCount * 2 + 1] = rotation;
+        foundSides = sides;
+        foundAngle = rotation;
     }
 
     private static void note(float x, float y, float radius, int id, float used){
-        if(inViewCount >= inViewKept) return;
-        hurt[inViewCount] = Mathf.clamp(used);
-        int i = inViewCount++ * 4;
-        inView[i] = x;
-        inView[i + 1] = y;
-        inView[i + 2] = radius;
         // a number of its own between 1 and 2 (0 = not in use): which way its waves go and when they come
-        inView[i + 3] = 1f + crackSeed(id);
+        found.add(x, y, radius, 1f + crackSeed(id));
+        found.add(foundSides, foundAngle, Mathf.clamp(used), 0f);
     }
 
     private static boolean turnsOn(){
@@ -289,6 +334,11 @@ public class Shields{
     }
 
     private static void started(float x, float y, float radius){
+        started(x, y, radius, -1);
+    }
+
+    private static void started(float x, float y, float radius, int unit){
+        startUnit[nextStart] = unit;
         startX[nextStart] = x;
         startY[nextStart] = y;
         startAt[nextStart] = Time.time;
@@ -321,7 +371,7 @@ public class Shields{
                 boolean up = unit.shield > 0f;
                 Boolean was = unitsUp.get(unit.id);
                 unitsUp.put(unit.id, up);
-                if(was != null && !was && up && view.overlaps(unit.x - field.radius, unit.y - field.radius, field.radius * 2f, field.radius * 2f)) started(unit.x, unit.y, field.radius);
+                if(was != null && !was && up && view.overlaps(unit.x - field.radius, unit.y - field.radius, field.radius * 2f, field.radius * 2f)) started(unit.x, unit.y, field.radius, unit.id);
                 break;
             }
         }
