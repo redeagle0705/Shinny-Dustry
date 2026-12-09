@@ -159,6 +159,8 @@ public class Surfaces{
     private static final java.util.Comparator<Shot> shotsByLayer = (a, b) -> Float.compare(a.z, b.z);
     /** The maps of the block being drawn again (null: catch nothing), and whether what it draws on the turret layer is wanted. */
     private ObjectMap<String, TextureRegion[]> catching;
+    /** the building being drawn a second time (capture), if it is one; null for a part (catchPart) */
+    private Building catchingBuild;
     private boolean catchHeads;
     /** Blocks the game could not draw a second time (an error in their draw()): left out from then on. */
     private final ObjectSet<Block> broken = new ObjectSet<>();
@@ -1378,6 +1380,7 @@ public class Surfaces{
         float delta = Time.delta, sclX = Draw.xscl, sclY = Draw.yscl;
         boolean muted = LightTap.muted;
         catching = of;
+        catchingBuild = build;
         catchHeads = heads;
         // test profile only: what each kind of block lays down, once ("*" = has a map), to the log
         if(Core.settings.getBool("mshaders-test-surflog", false) && told.add(block)) telling = new StringBuilder();
@@ -1417,6 +1420,7 @@ public class Surfaces{
             Time.delta = delta;
             LightTap.muted = muted;
             catching = null;
+            catchingBuild = null;
         }
         return shots.size + headShots.size > had;
     }
@@ -1433,6 +1437,8 @@ public class Surfaces{
         // sprite): not the surface
         if(blend != null && blend != Blending.normal) return;
         if((Float.floatToRawIntBits(colour) >>> 24 & 0xff) < 128) return;
+        // (a factory's top gone see-through under the cursor: TopPeek - its shading would stay with no top under it)
+        if(TopPeek.hidesMap(catchingBuild, region)) return;
         TextureRegion map = pair[first] != null ? pair[first] : pair[1 - first];
         if(map == null) return;
         // the buildings' picture is laid on just below the turret layer (Scene: shapePass), the heads' just above it

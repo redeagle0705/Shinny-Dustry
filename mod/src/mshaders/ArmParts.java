@@ -33,6 +33,8 @@ public class ArmParts{
     static float scale = 1f;
     /** drawing the outlines (first, all parts) or the fills */
     static boolean lines;
+    /** The arm being drawn mirrored top to bottom (-1) or not (1); 0 = each part by its own angle. */
+    static float armFlip;
     static Part rod, joint, wrist, mount, nozzle, finger;
     static final IntMap<Part> beams = new IntMap<>();
     static boolean tried;
@@ -258,12 +260,16 @@ public class ArmParts{
 
     static void at(Part r, float x, float y, float rot){
         float s = Draw.scl * scale, o = lines ? pad * 2 * s : 0f;
-        Draw.rect(lines ? r.line : r.fill, x, y, r.w * s + o, (r.h * s + o) * flip(rot), rot);
+        // (a round part laid at 0 - a joint, the wrist - keeps its lit edge up whichever way the arm is mirrored)
+        Draw.rect(lines ? r.line : r.fill, x, y, r.w * s + o, (r.h * s + o) * (rot == 0f ? 1f : flip(rot)), rot);
     }
 
     /** A part pointing left is mirrored top to bottom (as the game flips a leg on the far side), so its lit edge stays
-     * up and the four arms are lit alike. */
+     * up and the four arms are lit alike. An arm is mirrored as a whole, by the side of the building it stands on
+     * (armFlip): part by part, a part swinging past straight up popped over, and an upper arm and its forearm could be
+     * lit on opposite edges. */
     static float flip(float angle){
+        if(armFlip != 0f) return armFlip;
         return Mathf.cosDeg(angle) < -0.01f ? -1f : 1f;
     }
 }

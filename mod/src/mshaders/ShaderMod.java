@@ -22,7 +22,7 @@ public class ShaderMod extends Mod{
     shieldsOn = "mshaders-shields", shieldsBubble = "mshaders-shields-bubble", shieldsRipple = "mshaders-shields-ripple", shieldsLight = "mshaders-shields-light", shieldsHex = "mshaders-shields-hex", shieldsRefract = "mshaders-shields-refract", shieldsTurns = "mshaders-shields-turns", shieldsSheen = "mshaders-shields-sheen",
     shieldsCrack = "mshaders-shields-crack",
     powerOn = "mshaders-power", powerStrength = "mshaders-power-strength", factoriesOn = "mshaders-factories",
-    orePeekOn = "mshaders-ore-peek", weatherOn = "mshaders-weather", weatherStrength = "mshaders-weather-strength", weatherRain = "mshaders-weather-rain", weatherSnow = "mshaders-weather-snow", weatherSand = "mshaders-weather-sand", weatherSpore = "mshaders-weather-spore", weatherSnowPile = "mshaders-weather-snow-pile", weatherSandPile = "mshaders-weather-sand-pile", weatherSporePile = "mshaders-weather-spore-pile", weatherFog = "mshaders-weather-fog", wetOn = "mshaders-wet", cloudsOn = "mshaders-clouds", cloudsStrength = "mshaders-clouds-strength",
+    orePeekOn = "mshaders-ore-peek", topPeekOn = "mshaders-top-peek", weatherOn = "mshaders-weather", weatherStrength = "mshaders-weather-strength", weatherRain = "mshaders-weather-rain", weatherSnow = "mshaders-weather-snow", weatherSand = "mshaders-weather-sand", weatherSpore = "mshaders-weather-spore", weatherSnowPile = "mshaders-weather-snow-pile", weatherSandPile = "mshaders-weather-sand-pile", weatherSporePile = "mshaders-weather-spore-pile", weatherFog = "mshaders-weather-fog", wetOn = "mshaders-wet", cloudsOn = "mshaders-clouds", cloudsStrength = "mshaders-clouds-strength",
     heatOn = "mshaders-heat", heatStrength = "mshaders-heat-strength", beamsOn = "mshaders-beams",
     artOn = "mshaders-art", fireOn = "mshaders-fire", menuWorldOn = "mshaders-menu-world", menuOwnSectors = "mshaders-menu-own-sectors", hitHeatOn = "mshaders-hit-heat", hitHeatStrength = "mshaders-hit-heat-strength", tracksOn = "mshaders-tracks", tracksStrength = "mshaders-tracks-strength", wakesOn = "mshaders-wakes", wakesStrength = "mshaders-wakes-strength",
     dayCampaign = "mshaders-day-campaign", dayOwn = "mshaders-day-own", dayMinutes = "mshaders-day-minutes", dayTint = "mshaders-day-tint",
@@ -98,7 +98,7 @@ public class ShaderMod extends Mod{
             shieldsOn, true, shieldsBubble, 100, shieldsRipple, 100, shieldsLight, 100, shieldsHex, 100, shieldsRefract, 100, shieldsTurns, true, shieldsSheen, 100, shieldsCrack, 100,
             pulsesOn, true, pulsesWave, 100, pulsesHaze, 100,
             statusesOn, true, statusesStrength, 100, abilitiesOn, true, abilitiesMode, 2, abilitiesStrength, 100,
-            cutawayStyle, 1, cutawaySize, 100, orePeekOn, true, weatherOn, true, weatherStrength, 100, weatherRain, 100, weatherSnow, 100, weatherSand, 100, weatherSpore, 100, weatherSnowPile, 100, weatherSandPile, 100, weatherSporePile, 100, weatherFog, 100, wetOn, true, cloudsOn, false, cloudsStrength, 100, heatOn, true, heatStrength, 100, beamsOn, true, hitHeatOn, true, hitHeatStrength, 100, artOn, true, tracksOn, true, tracksStrength, 100, wakesOn, true, wakesStrength, 100, dayCampaign, true, dayOwn, false, dayMinutes, 12, dayTint, 100, smokeShadowsOn, true, smokeShadowsStrength, 100,
+            cutawayStyle, 1, cutawaySize, 100, orePeekOn, true, topPeekOn, true, weatherOn, true, weatherStrength, 100, weatherRain, 100, weatherSnow, 100, weatherSand, 100, weatherSpore, 100, weatherSnowPile, 100, weatherSandPile, 100, weatherSporePile, 100, weatherFog, 100, wetOn, true, cloudsOn, false, cloudsStrength, 100, heatOn, true, heatStrength, 100, beamsOn, true, hitHeatOn, true, hitHeatStrength, 100, artOn, true, tracksOn, true, tracksStrength, 100, wakesOn, true, wakesStrength, 100, dayCampaign, true, dayOwn, false, dayMinutes, 12, dayTint, 100, smokeShadowsOn, true, smokeShadowsStrength, 100,
             powerOn, true, powerStrength, 100, factoriesOn, true,
             lightningMode, 1, lightningFlash, 100, burnMode, 1,
             fireOn, true, menuWorldOn, true, menuOwnSectors, true,
@@ -158,6 +158,7 @@ public class ShaderMod extends Mod{
         Statuses.init();
         Cutaway.init();
         OrePeek.init();
+        TopPeek.init();
         PowerLines.init();
         Glass.init();
         Factories.init();
@@ -280,6 +281,7 @@ public class ShaderMod extends Mod{
             f.check(glassOn, true);
             f.slider(glassStrength, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
             f.check(orePeekOn, true);
+            f.check(topPeekOn, true);
 
             f.section("units");
             f.check(boostersOn, true);
@@ -569,7 +571,7 @@ public class ShaderMod extends Mod{
      * smear more once it is back on). The potato preset turns them all off.
      */
     static final String[] mainSwitches = {liquidsOn, waterOn, iceOn, floorsOn, reflectOn, shadowOn, lightsOn, glintOn, normalsOn,
-        boostersOn, shieldsOn, pulsesOn, statusesOn, abilitiesOn, orePeekOn, weatherOn, wetOn, cloudsOn, heatOn, beamsOn, fireOn, menuWorldOn,
+        boostersOn, shieldsOn, pulsesOn, statusesOn, abilitiesOn, orePeekOn, topPeekOn, weatherOn, wetOn, cloudsOn, heatOn, beamsOn, fireOn, menuWorldOn,
         hitHeatOn, tracksOn, wakesOn, dayCampaign, dayOwn, smokeShadowsOn, powerOn, factoriesOn, blastsOn, shotsOn, interceptsOn, vaporOn, coresOn, motionOn, glassOn, postOn,
         lightsUnits, shotShadows, lightFromUnits, lightFromCores};
 

@@ -19,7 +19,9 @@ import mindustry.world.blocks.units.*;
  * out, it gets printed, and that gets welded"): the old cell goes dark, the arms take the old weapons off and carry
  * them out, the old body is stripped panel by panel (cut round, lifted out), the new one is printed tail to nose over
  * its blueprint by the arms (one to four, by the block), then welded panel by panel; the new weapons are carried in
- * (as in the factory, FactoryAssembly) and the new cell goes on last.
+ * (as in the factory, FactoryAssembly) and the new cell goes on last. A T4, T5 upgrade (exponential, tetrative) also
+ * prints its new weapons: once the old body is all stripped, one at a time in the middle, each carried aside and set
+ * down beside the unit, then fitted from there once the body is printed and welded.
  * The game's own picture of the old unit, fading over the whole upgrade (and its weld line), is hidden meanwhile: it would show parts already
  * taken off. Client-side drawing only, worked out from the reconstructor's progress each frame.
  */
@@ -33,6 +35,17 @@ public class ReconAssembly{
      * of the stage); of the rest, stripShare goes to stripping before it, the remainder to welding after it */
     static final float printShare = 0.35f, printMin = 120f, printMax = 1200f, printCap = 0.45f, stripShare = 0.55f;
     static final float grabTime = 10f, pullTime = 18f, cellFade = 20f;
+    /** the new weapons printed on their own, T4 and T5 only (the maker: "only T4, T5 - it takes long"): each one's print
+     * (ticks a texel of its height, at least, at most), its carry to where it is set down beside the unit (the first
+     * gunGrab of it the gripper taking hold in the middle), all of them at most gunCap of the panel stage (over it all
+     * of it shorter, a carry at least gunCarryMin, still over it the smallest not printed); a short wait before the first; a
+     * block whose upgrade (unscaled: not by its speed) is at least gunMinTicks long;
+     * where they are set down at least parkMargin inside the block's edge */
+    static final float gunTexTicks = 2.5f, gunPrintMin = 90f, gunPrintMax = 360f, parkTicks = 75f, gunGrab = 0.15f, gunCap = 0.30f,
+        gunCarryMin = 40f, gunGap = 30f, gunMinTicks = 2400f, parkMargin = 1f;
+    /** a spot over the new body (where nothing else will do): each world unit squared of it as bad as
+     * this many world units farther from its mount */
+    static final float parkOverCost = 1f;
     /** the print line's lip: how far over the line the print is drawn (texels; the shader's glow just above it) */
     static final float lipTex = 4f;
     /** a print head's torch glow, how fast it rasters along its row (world units a tick), and the rows the new body is
@@ -111,6 +124,16 @@ public class ReconAssembly{
         /** its time in real ticks; whether the panels were laid by the sprites' boxes, their pixels not read yet */
         final float ticks;
         boolean pending;
+        /** the new weapons printed on their own in the middle (T4, T5: exponential, tetrative - by the arm count),
+         * per piece of the new unit (NaN, -1: not one of them - it comes in from the side as before): where it is set
+         * down (the unit's frame), its print from, to, set down by; the arm that is print head on it, the one that
+         * carries it (and later fits it: the corner drawPiece's job picks); in the order they are printed */
+        boolean guns;
+        float[] parkX, parkY, gStart, gDone, gPark;
+        /** how much of the new body each one set down lies over (world units squared; 0 mostly not on T4, T5) */
+        float[] parkOver;
+        int[] gHead, gCarry, gunOrder;
+        int gunN;
 
         Swap(Building b, UnitType from, UnitType to, float p, float speed){
             build = b;
@@ -212,8 +235,21 @@ public class ReconAssembly{
          * One arm alone (a unit factory's size: the additive reconstructor) does all of it. */
         void layPanels(float ct){
             pending = false;
+            // the new body's outline first (where the weapons can be set down), then the weapons' time, then the stages
+            profile();
+            float G = layParks(ct);
+            scan(at, ct, G);
+            float g = at.gunFrom * ct + (G > 0f ? gunGap : 0f);
+            for(int o = 0; o < gunN; o++){
+                int k = gunOrder[o];
+                gStart[k] = g / ct;
+                gDone[k] = (g += gDone[k]) / ct;
+                gPark[k] = (g += gPark[k]) / ct;
+            }
+            // (a T4, T5 upgrade: all stripped - scraps and panels - before the weapons are printed)
+            float stripEnd = guns ? at.stripTo : Float.MAX_VALUE;
             float pt = (at.printTo - at.printFrom) * ct;
-            float dur = Math.max((at.scanTo - at.scanFrom) * ct - pt, 1f);
+            float dur = Math.max((at.scanTo - at.scanFrom) * ct - pt - G, 1f);
             int want = Math.max(Mathf.clamp(Math.round(dur / turnTicks), 1, 32) * arms, 2);
             float W = wide, H = reach * 2f;
             int cols = Math.max(2, 2 * Math.round(Mathf.sqrt(want * W / H) / 2f));
@@ -253,7 +289,6 @@ public class ReconAssembly{
                 outY[i] = my(arm[i]) * 0.85f;
                 sFrom[i] = sTo[i] = wFrom[i] = wTo[i] = Float.NaN;
             }
-            profile();
             float lp = lip();
             // each arm's share of the line: from the lowest row it has something of to the highest (and its lip)
             for(int j = 0; j < 4; j++){
@@ -272,7 +307,7 @@ public class ReconAssembly{
             }
             stripDone = at.scanFrom;
             for(int i = 0; i < panels; i++){
-                dl[i] = tLine(y0[i] - lp);
+                dl[i] = Math.min(tLine(y0[i] - lp), stripEnd);
                 if(!hasOld[i]) stripDone = Math.max(stripDone, dl[i]);
             }
             int[] idx = new int[panels];
@@ -285,7 +320,7 @@ public class ReconAssembly{
                 for(int i = 0; i < panels; i++) if(arm[i] == j && hasOld[i]){ idx[n] = i; key[n++] = dl[i]; }
                 sort(idx, key, n);
                 if(n > 0){
-                    float T = (pStart[j] - at.scanFrom) / n;
+                    float T = (Math.min(pStart[j], stripEnd) - at.scanFrom) / n;
                     for(int k = 0; k < n; k++) T = Math.min(T, (key[k] - at.scanFrom) / (k + 1));
                     T = Math.max(T, 1f / ct);
                     for(int k = 0; k < n; k++){
@@ -313,6 +348,249 @@ public class ReconAssembly{
                 }
             }
             if(Core.settings.getBool("mshaders-test-recipelog", false)) Log.info("[mshaders] panels @ (per corner @) in @x@ cells, arms @ (mask @, reach @), stages guns @..@ fold @ panels @..@ print @..@ (heads @) new @..@; wide @ reach @ body @..@", panels, java.util.Arrays.toString(perArm), cols, rows, arms, mask, armReach, at.gunsFrom, at.gunsTo, at.foldAt, at.scanFrom, at.scanTo, at.printFrom, at.printTo, java.util.Arrays.toString(pStart) + java.util.Arrays.toString(pEnd), at.newFrom, at.newTo, W, reach, yLo, yHi);
+            if(Core.settings.getBool("mshaders-test-recipelog", false) && armCount() >= 3){
+                StringBuilder sb = new StringBuilder();
+                for(int k = 0; k < nu.pieces.size; k++){
+                    if(nu.pieces.get(k).kind != 2) continue;
+                    sb.append(" ").append(k).append(Float.isNaN(parkX[k]) ? ":side" : ":(" + Strings.autoFixed(parkX[k], 1) + "," + Strings.autoFixed(parkY[k], 1) + ") over " + Strings.autoFixed(parkOver[k], 1) + " "
+                        + Strings.autoFixed(gStart[k], 3) + ".." + Strings.autoFixed(gDone[k], 3) + ".." + Strings.autoFixed(gPark[k], 3) + " head " + gHead[k] + " carry " + gCarry[k]);
+                }
+                Log.info("[mshaders] guns @ (@ printed): strip @..@, guns @..@, print @..@;@", guns, gunN, at.scanFrom, at.stripTo, at.gunFrom, at.gunTo, at.printFrom, at.printTo, sb);
+            }
+        }
+
+        int armCount(){
+            return FactoryAssembly.armCount(build.block);
+        }
+
+        /** A weapon piece's drawn size (world units: its sprite or its outline, the bigger). */
+        static float gunW(FactoryAssembly.Piece pc){
+            return Math.max(pc.region.width, pc.outline == null ? 0 : pc.outline.width) * Draw.scl;
+        }
+
+        static float gunH(FactoryAssembly.Piece pc){
+            return Math.max(pc.region.height, pc.outline == null ? 0 : pc.outline.height) * Draw.scl;
+        }
+
+        /** Where the new weapons are set down once printed (a T4, T5 upgrade - the maker: "after the body is all torn
+         * down, print the weapons one at a time in the middle, set each aside, and fit them once the body is made"):
+         * for each, the spot on its own side nearest its mount that is inside the block, in reach of the arm that
+         * carries it (the corner drawPiece's job will fit it with), clear of the middle where the rest are printed and
+         * of the others, over as little of the new body as it can (it is printed later, under them: a T4, T5 body fills
+         * most of its bay, so clear of it is seldom to be had); the biggest first, the second of a mirrored pair at its
+         * partner's mirror if that is free. One with no spot is not printed: it comes in from the side as
+         * before. Its print and carry time (ticks) go into gDone, gPark for now (layPanels lays them out). The gun
+         * window's length in ticks (a short wait, the prints, the carries), 0 if none is printed. */
+        float layParks(float ct){
+            int n = nu.pieces.size;
+            if(parkX == null || parkX.length != n){
+                parkX = new float[n]; parkY = new float[n]; parkOver = new float[n]; gStart = new float[n]; gDone = new float[n]; gPark = new float[n];
+                gHead = new int[n]; gCarry = new int[n]; gunOrder = new int[n];
+            }
+            java.util.Arrays.fill(parkX, Float.NaN);
+            java.util.Arrays.fill(parkY, Float.NaN);
+            java.util.Arrays.fill(gStart, Float.NaN);
+            java.util.Arrays.fill(gDone, Float.NaN);
+            java.util.Arrays.fill(gPark, Float.NaN);
+            java.util.Arrays.fill(gHead, -1);
+            java.util.Arrays.fill(gCarry, -1);
+            gunN = 0;
+            guns = false;
+            // (by the block alone, never its speed: an overdrive or a build-speed rule must not take the weapon print
+            // away, nor flip it when the Swap is redone mid-upgrade)
+            if(armCount() < 3 || ((Reconstructor)build.block).constructTime < gunMinTicks) return 0f;
+            float half = build.block.size * Vars.tilesize / 2f, lim = half - parkMargin;
+            // the weapons with a sprite (a body that is its gun - vela - is only test-fired), biggest first: set down
+            // first (they need the most room) and printed first
+            int[] cand = new int[n];
+            float[] key = new float[n];
+            int c = 0;
+            for(int k = 0; k < n; k++){
+                var pc = nu.pieces.get(k);
+                if(pc.kind != 2 || pc.region == null) continue;
+                cand[c] = k;
+                key[c++] = -gunW(pc) * gunH(pc);
+            }
+            if(c == 0) return 0f;
+            sort(cand, key, c);
+            // (the middle, where the ones after it are printed: the biggest of those's box and half a unit round)
+            float[] midW = new float[c], midH = new float[c];
+            float mw = -1e6f, mh = -1e6f;
+            for(int a = c - 1; a >= 0; a--){
+                midW[a] = mw;
+                midH[a] = mh;
+                var pc = nu.pieces.get(cand[a]);
+                mw = Math.max(mw, gunW(pc) / 2f + 0.5f);
+                mh = Math.max(mh, gunH(pc) / 2f + 0.5f);
+            }
+            for(int a = 0; a < c; a++){
+                int k = cand[a];
+                var pc = nu.pieces.get(k);
+                float hw = gunW(pc) / 2f, hh = gunH(pc) / 2f, cw = midW[a], ch = midH[a];
+                int side = pc.x < 0f || pc.x == 0f && pc.flip ? -1 : 1;
+                int carry = FactoryAssembly.nearestArmed(mask, (side > 0 ? 1 : 0) + (pc.y >= 0f ? 2 : 0));
+                int partner = pc.lag == 1 ? k - 1 : k + 1 < n && nu.pieces.get(k + 1).lag == 1 && nu.pieces.get(k + 1).kind == 2 ? k + 1 : -1;
+                // (on the body only where nothing else will do: T4, T5 bodies fill most of their bay - then the spot
+                // that covers least of it, which it lies over while the body is printed under it)
+                float bx = Float.NaN, by = Float.NaN, bo = 0f;
+                if(partner >= 0 && !Float.isNaN(parkX[partner])){
+                    float o = parkCost(-parkX[partner], parkY[partner], hw, hh, lim, cw, ch, carry);
+                    if(o >= 0f && o <= parkOver[partner] * 1.25f + 4f){
+                        bx = -parkX[partner];
+                        by = parkY[partner];
+                        bo = o;
+                    }
+                }
+                // (on its own side: at least half of it; one of a mirrored pair all of it if it can, so its partner can
+                // have the mirror spot)
+                for(int tries = partner >= 0 ? 0 : 1; tries < 2 && Float.isNaN(bx); tries++){
+                    float bd = Float.MAX_VALUE;
+                    int L = (int)lim;
+                    int from = (int)Math.ceil(tries == 0 ? hw + 0.25f : hw / 2f);
+                    for(int iy = -L; iy <= L; iy++){
+                        for(int ix = from; ix <= L; ix++){
+                            float x = side * ix, y = iy;
+                            float d = Mathf.dst(x, y, pc.x, pc.y);
+                            if(d >= bd) continue;
+                            float o = parkCost(x, y, hw, hh, lim, cw, ch, carry);
+                            if(o < 0f) continue;
+                            d += o * parkOverCost;
+                            if(d >= bd) continue;
+                            bd = d;
+                            bx = x;
+                            by = y;
+                            bo = o;
+                        }
+                    }
+                }
+                if(Float.isNaN(bx)) continue;
+                parkOver[k] = bo;
+                parkX[k] = bx;
+                parkY[k] = by;
+                gCarry[k] = carry;
+                // the print head: another arm, on the other side if there is one
+                int head = -1;
+                for(int j = 0; j < 4; j++){
+                    if(!armed(j) || j == carry) continue;
+                    if(head < 0 || ((j & 1) == 1 ? 1 : -1) != side && ((head & 1) == 1 ? 1 : -1) == side) head = j;
+                }
+                gHead[k] = head < 0 ? carry : head;
+            }
+            // printed biggest first (a mirrored pair one after the other)
+            float sum = 0f;
+            for(int a = 0; a < c; a++){
+                int k = cand[a];
+                if(Float.isNaN(parkX[k])) continue;
+                var pc = nu.pieces.get(k);
+                gunOrder[gunN++] = k;
+                gDone[k] = Mathf.clamp(gunTexTicks * gunH(pc) / Draw.scl, gunPrintMin, gunPrintMax);
+                gPark[k] = parkTicks;
+                sum += gDone[k] + gPark[k];
+            }
+            if(gunN == 0) return 0f;
+            // (all of them at most gunCap of the panel stage: over it, each shorter)
+            float most = gunCap * (at.scanTo - at.scanFrom) * ct - gunGap;
+            if(sum > most && most > 0f){
+                float f = most / sum;
+                sum = 0f;
+                for(int o = 0; o < gunN; o++){
+                    int k = gunOrder[o];
+                    gDone[k] *= f;
+                    gPark[k] = Math.max(gPark[k] * f, gunCarryMin);
+                    sum += gDone[k] + gPark[k];
+                }
+            }
+            // (still over it - many weapons, each carry at least gunCarryMin - or no room at all: the smallest are not
+            // printed, a mirrored pair both, and come in from the side as before; so the body's print keeps its time)
+            if(sum > most){
+                while(gunN > 0 && sum > most){
+                    int k = gunOrder[--gunN];
+                    sum -= dropGun(k);
+                    int q = gunPartner(k);
+                    if(q >= 0 && gunN > 0 && gunOrder[gunN - 1] == q){
+                        gunN--;
+                        sum -= dropGun(q);
+                    }
+                }
+                if(gunN == 0) return 0f;
+            }
+            guns = true;
+            return gunGap + sum;
+        }
+
+        /** Takes a laid-out weapon off the print list (it comes in from the side); its print and carry ticks. */
+        float dropGun(int k){
+            float t = gDone[k] + gPark[k];
+            parkX[k] = parkY[k] = gDone[k] = gPark[k] = Float.NaN;
+            parkOver[k] = 0f;
+            gHead[k] = gCarry[k] = -1;
+            return t;
+        }
+
+        /** The other weapon of a mirrored pair, -1 if none. */
+        int gunPartner(int k){
+            var ps = nu.pieces;
+            if(ps.get(k).lag == 1) return k - 1;
+            return k + 1 < ps.size && ps.get(k + 1).lag == 1 && ps.get(k + 1).kind == 2 ? k + 1 : -1;
+        }
+
+        /** How much of the new body (world units squared, a unit round the weapon) a weapon (half width hw, half height
+         * hh) set down at (x, y) would lie over; -1 if it cannot go there (out of the block, out of its arm's reach, in
+         * the middle where they are printed, on another set down). */
+        float parkCost(float x, float y, float hw, float hh, float lim, float cw, float ch, int carry){
+            if(Math.abs(x) + hw > lim || Math.abs(y) + hh > lim) return -1f;
+            if(Mathf.dst(x, y, mx(carry), my(carry)) > 0.95f * armReach) return -1f;
+            if(Math.abs(x) < cw + hw && Math.abs(y) < ch + hh) return -1f;
+            for(int k = 0; k < parkX.length; k++){
+                if(Float.isNaN(parkX[k])) continue;
+                var pc = nu.pieces.get(k);
+                if(Math.abs(x - parkX[k]) < hw + gunW(pc) / 2f + 0.5f && Math.abs(y - parkY[k]) < hh + gunH(pc) / 2f + 0.5f) return -1f;
+            }
+            return over(nu.pieces, x - hw - 1f, x + hw + 1f, y - hh - 1f, y + hh + 1f);
+        }
+
+        /** How much the feet and body pieces of these have drawn in that rect, world units squared (by their pixels - a
+         * weapon may sit in a notch, between a wing and the nose; by their boxes until those are read). */
+        float over(Seq<FactoryAssembly.Piece> s, float ax0, float ax1, float ay0, float ay1){
+            float sum = 0f;
+            for(var pc : s){
+                if(pc.kind > 1 || pc.region == null) continue;
+                float wd = pc.region.width * Draw.scl, ht = pc.region.height * Draw.scl;
+                float left = pc.x - wd / 2f, top = pc.y + ht / 2f;
+                float lo = Math.max(ax0, left), hi = Math.min(ax1, left + wd), ylo = Math.max(ay0, top - ht), yhi = Math.min(ay1, top);
+                if(hi - lo <= 0.01f || yhi - ylo <= 0.01f) continue;
+                var m = SpriteMasks.of(pc.region);
+                if(m == null){
+                    if(!SpriteMasks.failed) pending = true;
+                    sum += (hi - lo) * (yhi - ylo);
+                    continue;
+                }
+                float f0 = (lo - left) / wd, f1 = (hi - left) / wd;
+                if(pc.flip){
+                    float t = 1f - f1;
+                    f1 = 1f - f0;
+                    f0 = t;
+                }
+                sum += m.cover(f0, f1, (top - yhi) / ht, (top - ylo) / ht) * (hi - lo) * (yhi - ylo);
+            }
+            return sum;
+        }
+
+
+        /** Where the print line is on weapon k at progress p: its frame, its middle at 0 (it is printed in the middle). */
+        float gunLine(int k, float p){
+            float ht = gunH(nu.pieces.get(k)), lp = lip();
+            return Mathf.lerp(-ht / 2f - lp, ht / 2f + lp, Mathf.clamp((p - gStart[k]) / (gDone[k] - gStart[k])));
+        }
+
+        /** The weapon being printed at p, or -1. */
+        int gunAt(float p){
+            if(!guns) return -1;
+            for(int o = 0; o < gunN; o++){
+                int k = gunOrder[o];
+                if(gStart[k] <= p && p < gDone[k]) return k;
+            }
+            return -1;
         }
 
         /** The arm for panel i: of the armed corners, the one whose mount is nearest its middle among those that reach
@@ -467,6 +745,9 @@ public class ReconAssembly{
         float gunsFrom, gunsTo, foldAt, scanFrom, scanTo, newFrom, newTo, lag;
         /** the print of the new feet and body, inside scanFrom..scanTo: stripping before it, welding after it */
         float printFrom, printTo;
+        /** a T4, T5 upgrade (Swap.guns): the stripping done by stripTo, then the new weapons printed one at a time in
+         * the middle and set down beside the unit, gunFrom..gunTo, then the body's print; else all three printFrom */
+        float stripTo, gunFrom, gunTo;
     }
 
     /** That many ticks as a fraction of ct, at most max (a short upgrade keeps the old proportions). */
@@ -489,12 +770,22 @@ public class ReconAssembly{
         s.newTo = cellIn - gap(stepTicks + 60f, ct, 0.10f);
         s.newFrom = s.newTo - gap(Math.max(onGroups - 1, 0) * stepTicks, ct, 0.22f);
         s.scanTo = Math.max(s.newFrom - gap(90f, ct, 0.08f), s.scanFrom + 0.05f);
-        float S = (s.scanTo - s.scanFrom) * ct;
+        scan(s, ct, 0f);
+        return s;
+    }
+
+    /** The panel stage inside scanFrom..scanTo: stripping, then (G ticks of it, a T4, T5 upgrade) the new weapons printed
+     * one by one and set down, then the body's print, then welding. G 0: no weapon print, as before. */
+    static void scan(Stages s, float ct, float G){
+        ct = Math.max(ct, 1f);
+        float S = (s.scanTo - s.scanFrom) * ct - G;
         float pt = Math.min(Mathf.clamp(printShare * S, printMin, printMax), printCap * S);
         float R = S - pt;
-        s.printFrom = s.scanFrom + stripShare * R / ct;
+        s.stripTo = s.scanFrom + stripShare * R / ct;
+        s.gunFrom = s.stripTo;
+        s.gunTo = s.gunFrom + G / ct;
+        s.printFrom = s.gunTo;
         s.printTo = s.printFrom + pt / ct;
-        return s;
     }
 
     /** How many weapon steps (a mirrored pair is one). */
@@ -657,12 +948,14 @@ public class ReconAssembly{
         float rot = sw.old.rot, edge = FactoryAssembly.edge(b, sw.from, sw.to);
         var at = sw.at;
         // stripping (0..1 until the print starts), printing (0..1), printed
-        float fs = Mathf.clamp((p - at.scanFrom) / (at.printFrom - at.scanFrom));
-        float fp = Mathf.clamp((p - at.printFrom) / (at.printTo - at.printFrom));
+        float fs = Mathf.clamp((p - at.scanFrom) / (at.stripTo - at.scanFrom));
         boolean printed = p >= at.printTo;
         // (an idle arm may weld the feet and body once they are printed)
         FactoryAssembly.armsBegin(b, rot, b.x + FactoryAssembly.shift, b.y, sw.nu, printed, sw.from);
         if(p >= at.printFrom && !printed) queuePrint(sw, p, rot);
+        // (T4, T5: before that, the new weapons one at a time in the middle)
+        int gk = sw.gunAt(p);
+        if(gk >= 0) queueGunPrint(sw, gk, p, rot);
         for(int pass = 0; pass < 2; pass++){
             // the new spider's legs, folded, under everything (the print and old body panels still on included),
             // coming in with the print
@@ -717,10 +1010,23 @@ public class ReconAssembly{
                     if(printed && pass == 0 && r != null) drawSeated(b, pc, r, rot, outline);
                     continue;
                 }
+                // (a printed weapon: printed, carried aside, set down there until its turn to be fitted)
+                boolean printedGun = pc.kind == 2 && sw.guns && !Float.isNaN(sw.parkX[k]);
+                if(printedGun && !st.in[k]){
+                    if(r != null) drawGun(sw, k, pc, r, outline, rot, p, pass);
+                    continue;
+                }
                 if(!st.in[k]) continue;
                 boolean carried = pc.kind == 2 && Time.time - st.since[k] < FactoryAssembly.slideTime + FactoryAssembly.seatTime * 0.5f;
                 if(carried != (pass == 1)) continue;
+                if(printedGun){
+                    // fitted from where it was set down
+                    v.set(sw.parkX[k], sw.parkY[k]).rotate(rot).add(b.x + FactoryAssembly.shift, b.y);
+                    FactoryAssembly.carryFromX = v.x;
+                    FactoryAssembly.carryFromY = v.y;
+                }
                 FactoryAssembly.drawPiece(st, k, pc, r, outline, rot, edge);
+                FactoryAssembly.carryFromX = FactoryAssembly.carryFromY = Float.NaN;
             }
         }
         if(p > at.scanFrom && p < at.scanTo) panelArms(sw, p, rot);
@@ -737,7 +1043,7 @@ public class ReconAssembly{
      * only the cooled part below the hot band. */
     static void queuePrint(Swap sw, float p, float rot){
         Building b = sw.build;
-        float Y = sw.lineY(p), lp = lip();
+        float Y = sw.lineY(p);
         float z = Draw.z();
         Draw.z(zPrint);
         Draw.color();
@@ -746,24 +1052,36 @@ public class ReconAssembly{
         for(int e : sw.nu.draw){
             var pc = sw.nu.pieces.get(e / 2);
             if(pc.kind > 1) continue;
-            TextureRegion r = e % 2 == 1 ? pc.outline : pc.region;
-            if(r == null || r.height <= 0) continue;
-            float ht = r.height * Draw.scl, wd = r.width * Draw.scl * (pc.flip ? -1f : 1f), bot = pc.y - ht / 2f;
-            float prog = Mathf.clamp((Y - bot) / ht), c = Mathf.clamp((Y + lp - bot) / ht);
-            // (nothing of it yet: the game's blueprint shows there)
-            if(c <= 0f) continue;
-            v.set(pc.x, bot + c * ht / 2f).rotate(rot).add(b.x + FactoryAssembly.shift, b.y);
-            j.add(r, v.x, v.y, wd, c * ht, c, prog);
-            // its normal map: only the cooled metal below the hot band (noted now, at this z - not in the runnable)
-            // (from where the line really is, not prog, which stops at 1: else the top band of a piece the line has
-            // passed stayed flat, unlit, until printTo)
-            float b1 = Mathf.clamp((Y - bot) / ht - Mathf.clamp(0.10f * r.height, 4f, 14f) / r.height);
-            if(b1 > 0f && Surfaces.live != null){
-                w.set(pc.x, bot + b1 * ht / 2f).rotate(rot).add(b.x + FactoryAssembly.shift, b.y);
-                // (the sprite itself, named, not the print's copy)
-                Surfaces.live.unitPiece(r, 0f, 0f, 1f, b1, w.x, w.y, wd, b1 * ht, rot);
-            }
+            addSlice(j, b, e % 2 == 1 ? pc.outline : pc.region, pc.x, pc.y, pc.flip, Y, rot);
         }
+        flushJob(j, b, rot);
+        Draw.z(z);
+    }
+
+    /** One piece's part of a print: region r with its middle at (cx, cy) (the unit's frame), mirrored if flip, as far up
+     * as the line at Y (the unit's frame) and its lip; its normal map only the cooled metal below the hot band (noted
+     * now, at zPrint - not in the runnable). */
+    static void addSlice(PrintJob j, Building b, TextureRegion r, float cx, float cy, boolean flip, float Y, float rot){
+        if(r == null || r.height <= 0) return;
+        float lp = lip();
+        float ht = r.height * Draw.scl, wd = r.width * Draw.scl * (flip ? -1f : 1f), bot = cy - ht / 2f;
+        float prog = Mathf.clamp((Y - bot) / ht), c = Mathf.clamp((Y + lp - bot) / ht);
+        // (nothing of it yet: the game's blueprint shows there)
+        if(c <= 0f) return;
+        v.set(cx, bot + c * ht / 2f).rotate(rot).add(b.x + FactoryAssembly.shift, b.y);
+        j.add(r, v.x, v.y, wd, c * ht, c, prog);
+        // (from where the line really is, not prog, which stops at 1: else the top band of a piece the line has
+        // passed stayed flat, unlit, until printTo)
+        float b1 = Mathf.clamp((Y - bot) / ht - Mathf.clamp(0.10f * r.height, 4f, 14f) / r.height);
+        if(b1 > 0f && Surfaces.live != null){
+            w.set(cx, bot + b1 * ht / 2f).rotate(rot).add(b.x + FactoryAssembly.shift, b.y);
+            // (the sprite itself, named, not the print's copy)
+            Surfaces.live.unitPiece(r, 0f, 0f, 1f, b1, w.x, w.y, wd, b1 * ht, rot);
+        }
+    }
+
+    /** The print queued for the sorted batch at zPrint, on the reconstructor's clock. */
+    static void flushJob(PrintJob j, Building b, float rot){
         j.rot = rot;
         if(b instanceof UnitBlock.UnitBuild ub){
             j.speed = ub.speedScl;
@@ -774,7 +1092,50 @@ public class ReconAssembly{
         }
         // (Draw.draw sets the z and leaves it)
         if(j.n > 0) Draw.draw(zPrint, j);
+    }
+
+    /** New weapon k being printed on its own in the middle of the bay (T4, T5), bottom to top, outline first, the same
+     * print as the body's; mirrored as it will be fitted, so it is never turned over. The body is not printed yet: the
+     * game's blueprint shows under it. */
+    static void queueGunPrint(Swap sw, int k, float p, float rot){
+        float z = Draw.z();
+        Draw.z(zPrint);
+        Draw.color();
+        var j = sw.print;
+        j.n = 0;
+        var pc = sw.nu.pieces.get(k);
+        float Y = sw.gunLine(k, p);
+        addSlice(j, sw.build, pc.outline, 0f, 0f, pc.flip, Y, rot);
+        addSlice(j, sw.build, pc.region, 0f, 0f, pc.flip, Y, rot);
+        flushJob(j, sw.build, rot);
         Draw.z(z);
+    }
+
+    /** A printed new weapon k until it is fitted (drawPiece then, from its spot): lifted out of the middle once printed
+     * (the gripper takes hold - a flash - then carries it, pass 1, over the rest) and set down beside the unit (pass 0),
+     * where it waits. */
+    static void drawGun(Swap sw, int k, FactoryAssembly.Piece pc, TextureRegion r, boolean outline, float rot, float p, int pass){
+        if(p < sw.gDone[k]) return;
+        Building b = sw.build;
+        float x = sw.parkX[k], y = sw.parkY[k];
+        if(p < sw.gPark[k]){
+            if(pass != 1) return;
+            float q = (p - sw.gDone[k]) / (sw.gPark[k] - sw.gDone[k]);
+            float t = Interp.smooth.apply(Mathf.clamp((q - gunGrab) / (1f - gunGrab)));
+            x *= t;
+            y *= t;
+            v.set(x, y).rotate(rot).add(b.x + FactoryAssembly.shift, b.y);
+            float grab = (p - sw.gDone[k]) * sw.ticks;
+            Draw.color();
+            if(!outline && grab < 6f) Draw.mixcol(Color.white, 0.5f * (1f - grab / 6f));
+            FactoryAssembly.rect(r, v.x, v.y, rot, pc, 1f);
+            Draw.mixcol();
+            return;
+        }
+        if(pass != 0) return;
+        v.set(x, y).rotate(rot).add(b.x + FactoryAssembly.shift, b.y);
+        Draw.color();
+        FactoryAssembly.rect(r, v.x, v.y, rot, pc, 1f);
     }
 
     /** One reconstructor's print this frame: its pieces' bottom slices through the unit print shader, each at its own
@@ -937,6 +1298,10 @@ public class ReconAssembly{
      * (rastering along the row at the line, as the reconstructor works), welding its new panel round on its turn; else
      * idle (FactoryAssembly). */
     static void panelArms(Swap sw, float p, float rot){
+        if(sw.guns && sw.at.gunFrom <= p && p < sw.at.gunTo){
+            gunArms(sw, p, rot);
+            return;
+        }
         float Y = sw.lineY(p);
         for(int j = 0; j < 4; j++){
             if(!sw.armed(j)) continue;
@@ -944,6 +1309,71 @@ public class ReconAssembly{
             if(sw.pStart[j] <= p && p < sw.pEnd[j] && headArm(sw, rot, j, Y)) continue;
             weldArm(sw, p, rot, j);
         }
+    }
+
+    /** The arms while the new weapons are printed (T4, T5): one is print head on the weapon in the middle (rastering
+     * along its row at the line, as the body's heads do), then the one that will fit it lifts it out and sets it down
+     * beside the unit; the rest idle. */
+    static void gunArms(Swap sw, float p, float rot){
+        Building b = sw.build;
+        for(int o = 0; o < sw.gunN; o++){
+            int k = sw.gunOrder[o];
+            var pc = sw.nu.pieces.get(k);
+            if(sw.gDone[k] <= p && p < sw.gPark[k]){
+                // carried: the hand reaches in over the grab, then goes with it
+                float q = (p - sw.gDone[k]) / (sw.gPark[k] - sw.gDone[k]);
+                float t = Interp.smooth.apply(Mathf.clamp((q - gunGrab) / (1f - gunGrab)));
+                v.set(sw.parkX[k] * t, sw.parkY[k] * t).rotate(rot).add(b.x + FactoryAssembly.shift, b.y);
+                FactoryAssembly.jobFor(sw.gCarry[k], v.x, v.y, Mathf.clamp(q / gunGrab), 0);
+            }else if(sw.gStart[k] <= p && p < sw.gDone[k]){
+                float Y = sw.gunLine(k, p), ht = gunH(pc), yh = Mathf.clamp(Y, -ht / 2f, ht / 2f) - 0.25f;
+                gunSpan(pc, yh);
+                float period = Math.max(18f, 2f * (gunB - gunA) / headSpeed);
+                float time = b instanceof UnitBlock.UnitBuild ub ? ub.time : Time.time;
+                float u = time / period;
+                float tri = 1f - Math.abs(2f * (u - (float)Math.floor(u)) - 1f);
+                v.set(Mathf.lerp(gunA, gunB, Interp.smooth.apply(tri)), yh).rotate(rot).add(b.x + FactoryAssembly.shift, b.y);
+                FactoryAssembly.torchFor(sw.gHead[k], v.x, v.y, headGlow);
+            }
+        }
+    }
+
+    static float gunA, gunB;
+
+    /** The drawn span of a weapon printed in the middle at height y (its frame): by its pixels, else most of its box;
+     * into gunA, gunB. */
+    static void gunSpan(FactoryAssembly.Piece pc, float y){
+        float wd = gunW(pc), ht = gunH(pc);
+        gunA = -wd * 0.4f;
+        gunB = wd * 0.4f;
+        var m = SpriteMasks.of(pc.region);
+        if(m == null) return;
+        float rw = pc.region.width * Draw.scl, rh = pc.region.height * Draw.scl;
+        int row = (int)((rh / 2f - y) / rh * m.h);
+        if(row < 0 || row >= m.h) return;
+        int lo = -1, hi = -1;
+        for(int i = 0; i < m.w; i++){
+            if(m.a[row * m.w + i] <= 0.3f) continue;
+            if(lo < 0) lo = i;
+            hi = i;
+        }
+        if(lo < 0) return;
+        float a = ((lo + 0.5f) / m.w - 0.5f) * rw, c = ((hi + 0.5f) / m.w - 0.5f) * rw;
+        if(pc.flip){
+            float t = -a;
+            a = -c;
+            c = t;
+        }
+        gunA = a;
+        gunB = c;
+    }
+
+    static float gunW(FactoryAssembly.Piece pc){
+        return Swap.gunW(pc);
+    }
+
+    static float gunH(FactoryAssembly.Piece pc){
+        return Swap.gunH(pc);
     }
 
     static boolean stripArm(Swap sw, float p, float rot, int j){

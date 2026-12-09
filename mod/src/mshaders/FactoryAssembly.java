@@ -421,6 +421,10 @@ public class FactoryAssembly{
         return Math.max(half * 0.44f, Math.max(Math.max(a.fullIcon.width, a.fullIcon.height), Math.max(c.fullIcon.width, c.fullIcon.height)) * Draw.scl / 2f);
     }
 
+    /** Where a weapon drawPiece carries in starts from (world), if not from under the top at its side: a reconstructor's
+     * printed weapon set down beside the unit (ReconAssembly). NaN: from the side, as in a factory. */
+    static float carryFromX = Float.NaN, carryFromY = Float.NaN;
+
     static void drawPiece(State st, int k, Piece p, TextureRegion r, boolean outline, float rot, float edge){
         var fb = st.build;
         float age = Time.time - st.since[k];
@@ -428,7 +432,7 @@ public class FactoryAssembly{
         // beside a real one)
         v.set(p.x, p.y).rotate(rot).add(fb.x + shift, fb.y);
         float sx = v.x, sy = v.y;
-        float px = sx, py = sy, scale = 1f, alpha = 1f, armAt = -1f, along = 0f;
+        float px = sx, py = sy, scale = 1f, alpha = 1f, armAt = -1f, ox = 0f, oy = 0f;
         if(p.kind == 5) return;
         if(p.kind == 6){
             drawIgnite(st, k, p, rot, sx, sy, age);
@@ -444,13 +448,21 @@ public class FactoryAssembly{
         if(age < in){
             float q = age / in;
             if(p.kind == 2){
-                // a weapon: carried in from its own side, out from under the top
-                float side = p.x < 0f || p.x == 0f && p.flip ? -1f : 1f;
-                w.set(side, 0f).rotate(rot);
-                along = Math.max(edge - ((sx - fb.x - shift) * w.x + (sy - fb.y) * w.y), 0f);
+                // a weapon: carried in from its own side, out from under the top - or from where it was set down
+                // beside the unit (carryFromX, Y: a reconstructor's printed weapon)
+                if(Float.isNaN(carryFromX)){
+                    float side = p.x < 0f || p.x == 0f && p.flip ? -1f : 1f;
+                    w.set(side, 0f).rotate(rot);
+                    float along = Math.max(edge - ((sx - fb.x - shift) * w.x + (sy - fb.y) * w.y), 0f);
+                    ox = w.x * along;
+                    oy = w.y * along;
+                }else{
+                    ox = carryFromX - sx;
+                    oy = carryFromY - sy;
+                }
                 float slide = 1f - Interp.pow3Out.apply(q);
-                px = sx + w.x * along * slide;
-                py = sy + w.y * along * slide;
+                px = sx + ox * slide;
+                py = sy + oy * slide;
                 armAt = 1f;
             }else{
                 // lowered on from above: big and faint, settling to its place; its shadow closing in under it
@@ -471,10 +483,10 @@ public class FactoryAssembly{
             float side = p.x < 0f || p.x == 0f && p.flip ? -1f : 1f;
             boolean got = job(side, p.y, px, py, armAt, 0);
             if(age < in && holdForArm(st, k, got)){
-                // (still waiting under the top for the arm: where its carry starts)
+                // (still waiting under the top - or where it was set down - for the arm: where its carry starts)
                 age = 0f;
-                px = sx + w.x * along;
-                py = sy + w.y * along;
+                px = sx + ox;
+                py = sy + oy;
             }
         }
         float seatAge = age - in;
@@ -1041,11 +1053,16 @@ public class FactoryAssembly{
     /** The armed corner nearest corner h (h itself if it has one): by their mounts, the one on the same side (left,
      * right) first on a tie. */
     static int nearestArmed(int h){
-        if(armed(h)) return h;
+        return nearestArmed(armMask, h);
+    }
+
+    /** The same for the corners in mask (bit j: corner j) - a layout worked out before its arms are begun. */
+    static int nearestArmed(int mask, int h){
+        if((mask & (1 << h)) != 0) return h;
         int best = -1;
         float bd = Float.MAX_VALUE;
         for(int j = 0; j < 4; j++){
-            if(!armed(j)) continue;
+            if((mask & (1 << j)) == 0) continue;
             int x = j ^ h;
             float d = (x == 3 ? 2.83f : 2f) + ((x & 1) != 0 ? 0.01f : 0f);
             if(d < bd){
@@ -1479,7 +1496,10 @@ public class FactoryAssembly{
         }
         if(ArmParts.ready()){
             // (the parts as big as for today's length: an arm made longer to reach is not made heavier too)
+            // (mirrored as a whole when it stands on the right and reaches in to the left)
+            ArmParts.armFlip = cx < bx - 0.01f ? -1f : 1f;
             armParts(bx, by, tx, ty, tool, Mathf.clamp(Math.min(seg / armGrow, armBase) / 9f, 1f, 1.4f) * armGrow);
+            ArmParts.armFlip = 0f;
             return;
         }
         // (plain lines if the parts could not be painted) the mount

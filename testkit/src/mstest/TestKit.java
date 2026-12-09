@@ -1497,6 +1497,25 @@ public class TestKit extends Mod{
                         camSet = true;
                     }
                 }
+                case "peektop" -> {
+                    // peektop=DX:DY: the cursor taken to be DX,DY tiles from the core (TopPeek: a factory's or
+                    // reconstructor's top goes see-through under it); peektop=off: the real cursor again
+                    var core = Vars.player.team().core();
+                    float hx = Float.NaN, hy = Float.NaN;
+                    if(!v.equals("off") && core != null){
+                        hx = (core.tileX() + Float.parseFloat(v.split(":")[0])) * Vars.tilesize;
+                        hy = (core.tileY() + Float.parseFloat(v.split(":")[1])) * Vars.tilesize;
+                    }
+                    try{
+                        Class<?> c = Vars.mods.mainLoader().loadClass("mshaders.TopPeek");
+                        c.getField("testX").setFloat(null, hx);
+                        c.getField("testY").setFloat(null, hy);
+                        var at = Float.isNaN(hx) ? null : Vars.world.buildWorld(hx, hy);
+                        line("  cursor at " + hx + "," + hy + (at == null ? "" : " over " + at.block.name));
+                    }catch(Throwable t){
+                        line("  no top peek: " + t);
+                    }
+                }
                 case "drillbelt" -> placeDrillBelt();
                 case "row" -> placeRow();
                 case "cluster" -> placeCluster();
@@ -1537,6 +1556,38 @@ public class TestKit extends Mod{
                 }
                 case "paint" -> paintFloors(v);
                 case "ore" -> paintOre(v);
+                case "blockpayload" -> {
+                    // blockpayload=BLOCK: a building of that block carried by a quad held in the air, 7 tiles left of the
+                    // middle of the view (TopPeek: a carried factory keeps its top while one of its kind is hovered)
+                    var block = Vars.content.block(v);
+                    if(block == null){
+                        line("  no such block: " + v);
+                        continue;
+                    }
+                    var team = Vars.player.team();
+                    float cx = camSet ? camX : Core.camera.position.x, cy = camSet ? camY : Core.camera.position.y;
+                    var carrier = UnitTypes.quad.spawn(team, cx - 7 * Vars.tilesize, cy);
+                    carrier.controller(new mindustry.entities.units.AIController(){
+                        @Override
+                        public void updateMovement(){
+                            unit.vel.setZero();
+                        }
+
+                        @Override
+                        public void updateTargeting(){
+                        }
+                    });
+                    ((mindustry.gen.Payloadc)carrier).addPayload(new mindustry.world.blocks.payloads.BuildPayload(block, team));
+                    line("  " + block.name + " carried at " + (int)(carrier.x / Vars.tilesize) + "," + (int)(carrier.y / Vars.tilesize));
+                    // and one on a payload conveyor 4 tiles below the middle of the view (the quad draws its load under itself)
+                    int tx = (int)(cx / Vars.tilesize), ty = (int)(cy / Vars.tilesize) - 4;
+                    var t = Vars.world.tile(tx, ty);
+                    if(t != null) t.setBlock(Blocks.payloadConveyor, team, 0);
+                    if(Vars.world.build(tx, ty) instanceof mindustry.world.blocks.payloads.PayloadConveyor.PayloadConveyorBuild pc){
+                        pc.handlePayload(pc, new mindustry.world.blocks.payloads.BuildPayload(block, team));
+                        line("  " + block.name + " on a payload conveyor at " + tx + "," + ty);
+                    }
+                }
                 case "payloads" -> {
                     // payloads=UNIT: that unit carried as payload two ways, left and right of the middle of the view - by a
                     // mega held in the air, and on a payload conveyor (the end of a short line, where it stops)
