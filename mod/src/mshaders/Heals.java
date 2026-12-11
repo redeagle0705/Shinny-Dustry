@@ -59,7 +59,7 @@ public class Heals{
             }
         });
         // repair points and turrets
-        Groups.build.each(b -> {
+        BuildScan.repairs().each(b -> {
             if(!(b instanceof RepairTurret.RepairPointBuild r) || r.strength < 0.01f || r.target == null) return;
             RepairTurret block = (RepairTurret)r.block;
             float sx = r.x + Angles.trnsx(r.rotation, block.length), sy = r.y + Angles.trnsy(r.rotation, block.length);

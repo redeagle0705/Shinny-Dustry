@@ -27,7 +27,17 @@ public class PowerLines{
     private static final Seq<PowerNodeBuild> nodes = new Seq<>();
     private static long lastLook = -100;
     private static final Color core = new Color(), halo = new Color();
-    private static final Rect view = new Rect(), around = new Rect();
+    private static final Rect view = new Rect(), around = new Rect(), hit = new Rect();
+
+    // Each team's power nodes: looking them up in the building tree every few frames walked every building near the
+    // view (a big base: most of this effect's time). Taken again from the tree only when a node can have come or gone
+    // (a tile whose building before or after the change is a node, a node changed team, a world loaded, or the team
+    // has a new tree), kept in order of building id, and filtered by the same tests the game's lookup makes.
+    @SuppressWarnings("unchecked")
+    private static final Seq<PowerNodeBuild>[] teamNodes = new Seq[256];
+    private static final Object[] teamTree = new Object[256];
+    private static final int[] teamStamp = new int[256];
+    private static int treeStamp;
 
     // The lines worked out when the nodes are looked up, not every frame: where they run, which way, how long, from
     // which node. (Every frame, for every link of every node near the view, the link was looked up and checked and its
@@ -41,7 +51,12 @@ public class PowerLines{
 
     public static void init(){
         Events.run(Trigger.draw, PowerLines::draw);
+        Events.on(TilePreChangeEvent.class, e -> { if(e.tile.build instanceof PowerNodeBuild) treeStamp++; });
+        Events.on(TileChangeEvent.class, e -> { if(e.tile.build instanceof PowerNodeBuild) treeStamp++; });
+        Events.on(BuildTeamChangeEvent.class, e -> { if(e.build instanceof PowerNodeBuild) treeStamp++; });
         Events.on(WorldLoadEvent.class, e -> {
+            treeStamp++;
+            java.util.Arrays.fill(teamTree, null);
             nodes.clear();
             geometry.clear();
             lineOf.clear();
@@ -64,7 +79,31 @@ public class PowerLines{
             float reach = Mathf.dst(view.width, view.height) / 2f + longest();
             for(TeamData data : Vars.state.teams.present){
                 if(data.team == Team.derelict) continue;
-                Vars.indexer.eachBlock(data.team, cx, cy, reach, b -> b instanceof PowerNodeBuild, b -> nodes.add((PowerNodeBuild)b));
+                if(Core.settings.getBool("mshaders-test-oldnodes", false)){
+                    Vars.indexer.eachBlock(data.team, cx, cy, reach, b -> b instanceof PowerNodeBuild, b -> nodes.add((PowerNodeBuild)b));
+                    continue;
+                }
+                var tree = data.buildingTree;
+                if(tree == null) continue;
+                int id = data.team.id;
+                Seq<PowerNodeBuild> all = teamNodes[id];
+                if(all == null || teamTree[id] != tree || teamStamp[id] != treeStamp){
+                    if(all == null) all = teamNodes[id] = new Seq<>();
+                    all.clear();
+                    teamTree[id] = tree;
+                    teamStamp[id] = treeStamp;
+                    Seq<PowerNodeBuild> into = all;
+                    tree.intersect(-1e30f, -1e30f, 2e30f, 2e30f, b -> { if(b instanceof PowerNodeBuild p) into.add(p); });
+                    into.sort((a, b) -> Integer.compare(a.id, b.id));
+                }
+                // (the game's lookup: the tree's buildings whose box meets the square around the point, within the
+                // reach plus half their size, not privileged)
+                float qx = cx - reach, qy = cy - reach, qs = reach * 2f;
+                for(int i = 0; i < all.size; i++){
+                    PowerNodeBuild b = all.get(i);
+                    b.hitbox(hit);
+                    if(hit.overlaps(qx, qy, qs, qs) && b.within(cx, cy, reach + b.hitSize() / 2f) && !b.block.privileged) nodes.add(b);
+                }
             }
             gather();
         }

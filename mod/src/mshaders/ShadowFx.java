@@ -138,6 +138,37 @@ public class ShadowFx{
     private static final arc.struct.ObjectMap<mindustry.world.Block, Boolean> plainProps = new arc.struct.ObjectMap<>();
     private Texture mask;
     private long maskFrame = -10;
+    // Which tiles hold such a boulder, one bit a tile (row by row): every tile in view was looked at each frame to
+    // find the few boulders. Made again for each world, and kept up by tile changes; a set bit is still checked as
+    // before, so a stale one draws nothing wrong.
+    private static long[] propBits;
+    private static int propWidth = -1, propHeight = -1;
+
+    private static void propsAgain(){
+        int w = Vars.world.width(), h = Vars.world.height();
+        propWidth = w;
+        propHeight = h;
+        propBits = new long[(w * h + 63) / 64];
+        for(int y = 0; y < h; y++){
+            for(int x = 0; x < w; x++) propAt(x, y);
+        }
+    }
+
+    private static void propAt(int x, int y){
+        int i = y * propWidth + x;
+        mindustry.world.Block b = Vars.world.rawTile(x, y).block();
+        if(b instanceof mindustry.world.blocks.environment.Prop prop && plainProp(prop)) propBits[i >>> 6] |= 1L << i;
+        else propBits[i >>> 6] &= ~(1L << i);
+    }
+
+    private static void propChanged(mindustry.world.Tile tile){
+        if(propBits == null || tile == null || Vars.world.width() != propWidth || Vars.world.height() != propHeight) return;
+        // (and the tiles around it: a block bigger than a tile changes them too, the event is not sent for each)
+        int r = 4;
+        for(int y = Math.max(tile.y - r, 0); y <= Math.min(tile.y + r, propHeight - 1); y++){
+            for(int x = Math.max(tile.x - r, 0); x <= Math.min(tile.x + r, propWidth - 1); x++) propAt(x, y);
+        }
+    }
     private Scene scene;
 
     /**
@@ -166,8 +197,21 @@ public class ShadowFx{
         int x0 = Math.max((int)Math.floor((Core.camera.position.x - Core.camera.width / 2f) / t) - 1, 0), x1 = Math.min((int)Math.ceil((Core.camera.position.x + Core.camera.width / 2f) / t) + 1, Vars.world.width() - 1);
         int y0 = Math.max((int)Math.floor((Core.camera.position.y - Core.camera.height / 2f) / t) - 1, 0), y1 = Math.min((int)Math.ceil((Core.camera.position.y + Core.camera.height / 2f) / t) + 1, Vars.world.height() - 1);
         boolean any = false;
+        boolean oldWay = Core.settings.getBool("mshaders-test-oldprops", false);
+        if(!oldWay && (propBits == null || Vars.world.width() != propWidth || Vars.world.height() != propHeight)) propsAgain();
         for(int y = y0; y <= y1; y++){
+            int row = y * propWidth;
             for(int x = x0; x <= x1; x++){
+                if(!oldWay){
+                    // (to the next set bit in this row, if any)
+                    int i = row + x, word = i >>> 6;
+                    long bits = propBits[word] & (-1L << i);
+                    while(bits == 0L && (word + 1) << 6 <= row + x1) bits = propBits[++word];
+                    if(bits == 0L) break;
+                    int next = (word << 6) + Long.numberOfTrailingZeros(bits) - row;
+                    if(next > x1) break;
+                    x = next;
+                }
                 mindustry.world.Tile tile = Vars.world.rawTile(x, y);
                 if(!(tile.block() instanceof mindustry.world.blocks.environment.Prop prop) || !plainProp(prop)) continue;
                 if(!any){
@@ -244,6 +288,8 @@ public class ShadowFx{
     }
 
     public void init(Scene scene){
+        Events.on(WorldLoadEvent.class, e -> propBits = null);
+        Events.on(TileChangeEvent.class, e -> propChanged(e.tile));
         original = Shaders.darkness;
         // Shaders.darkness has the type DarknessShader, whose constructor always loads "shaders/darkness.frag" through the file
         // tree. So that name points at our file just while the object is built, and is put back afterwards.

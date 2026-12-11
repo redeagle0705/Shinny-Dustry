@@ -185,7 +185,7 @@ public class Assembly{
         float z = Draw.z();
         Draw.z(Layer.blockBuilding + 0.5f);
         float cx = Core.camera.position.x, cy = Core.camera.position.y, hw = Core.camera.width / 2f + 48f, hh = Core.camera.height / 2f + 48f;
-        Groups.build.each(b -> {
+        BuildScan.sites().each(b -> {
             if(!(b instanceof ConstructBlock.ConstructBuild cb) || cb.current == null || cb.current == Blocks.air) return;
             if(Math.abs(cb.x - cx) > hw || Math.abs(cb.y - cy) > hh) return;
             State st = states.get(cb.id);

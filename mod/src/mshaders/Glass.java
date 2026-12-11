@@ -61,6 +61,8 @@ public class Glass{
     private static Texture texture;
     private static int packX = 1, packY = 1, rowTall;
     private static final ObjectMap<Block, Shape[]> shapes = new ObjectMap<>();
+    // (the same, by block id: looked up for every building in view each frame, where the map's hashing showed)
+    private static Shape[][] shapesById = new Shape[0][];
 
     private static Shader shader;
     private static final Blending over = new Blending(Gl.one, Gl.oneMinusSrcAlpha, Gl.one, Gl.oneMinusSrcAlpha);
@@ -144,7 +146,7 @@ public class Glass{
             for(int x = x0; x <= x1; x++){
                 Building build = Vars.world.tile(x, y).build;
                 if(build == null || build.tile.x != x || build.tile.y != y || build.liquids == null) continue;
-                Shape[] of = shapes.get(build.block);
+                Shape[] of = build.block.id < shapesById.length ? shapesById[build.block.id] : null;
                 if(of == null) continue;
                 // what the game leaves out (BlockRenderer.drawBlocks): nothing the fog of war hides
                 if(build.inFogTo(Vars.player.team()) && !build.wasVisible) continue;
@@ -438,10 +440,16 @@ public class Glass{
             };
             Log.info("[mshaders] glass windows: @ block(s): @", shapes.size, shapes.keys().toSeq().map(b -> b.name).toString(", "));
             takeHeads();
+            int most = -1;
+            for(Block b : shapes.keys()) most = Math.max(most, b.id);
+            Shape[][] byId = new Shape[most + 1][];
+            for(var e : shapes) byId[e.key.id] = e.value;
+            shapesById = byId;
         }catch(Throwable e){
             Log.err("[mshaders] liquid behind glass stays as the game draws it", e);
             failed = true;
             shapes.clear();
+            shapesById = new Shape[0][];
         }finally{
             if(buffer != null) buffer.dispose();
             if(sheet != null){

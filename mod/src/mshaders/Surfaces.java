@@ -1395,6 +1395,9 @@ public class Surfaces{
         // given twice
         Time.delta = 0f;
         LightTap.muted = true;
+        // (nor a power node's lasers: never a shot, only time - drawn by the game itself and by PowerLines)
+        float laser = mindustry.core.Renderer.laserOpacity;
+        boolean noLasers = Vars.renderer.lights instanceof LightTap && !Core.settings.getBool("mshaders-test-capturelasers", false);
         try{
             Draw.reset();
             if(block.drawCached){
@@ -1406,7 +1409,9 @@ public class Surfaces{
             }
             if(block.drawDynamic){
                 Draw.z(Layer.block);
+                if(noLasers) mindustry.core.Renderer.laserOpacity = 0f;
                 block.drawBase(build.tile);
+                mindustry.core.Renderer.laserOpacity = laser;
             }
         }catch(Throwable t){
             broken.add(block);
@@ -1424,6 +1429,7 @@ public class Surfaces{
             Draw.yscl = sclY;
             Time.delta = delta;
             LightTap.muted = muted;
+            mindustry.core.Renderer.laserOpacity = laser;
             catching = null;
             catchingBuild = null;
         }

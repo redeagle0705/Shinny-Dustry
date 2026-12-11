@@ -861,7 +861,7 @@ public class ReconAssembly{
         building = false;
         float z = Draw.z();
         float cx = Core.camera.position.x, cy = Core.camera.position.y, hw = Core.camera.width / 2f + 64f, hh = Core.camera.height / 2f + 64f;
-        Groups.build.each(b -> {
+        BuildScan.factories().each(b -> {
             if(Math.abs(b.x - cx) > hw || Math.abs(b.y - cy) > hh) return;
             // (one the game does not draw - in the fog, never seen - gets nothing either)
             if(b.inFogTo(Vars.player.team()) && !b.wasVisible) return;

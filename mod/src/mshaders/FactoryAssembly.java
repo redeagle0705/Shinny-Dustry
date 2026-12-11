@@ -356,7 +356,7 @@ public class FactoryAssembly{
         frame++;
         float z = Draw.z();
         float cx = Core.camera.position.x, cy = Core.camera.position.y, hw = Core.camera.width / 2f + 64f, hh = Core.camera.height / 2f + 64f;
-        Groups.build.each(b -> {
+        BuildScan.factories().each(b -> {
             if(!(b instanceof UnitFactory.UnitFactoryBuild fb) || fb.currentPlan < 0) return;
             var plans = ((UnitFactory)fb.block).plans;
             if(fb.currentPlan >= plans.size) return;
