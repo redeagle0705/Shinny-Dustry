@@ -32,6 +32,7 @@ uniform vec2 u_world;       // map size in world units
 // 3: how near the light is, 1 = inside a light, falling to 0 at WIDE times its radius (for deepening the dark far from light)
 uniform int u_mode;
 uniform int u_count;
+uniform float u_nearBound;  // mode 3: 1 = the lower bound below first (same picture, fewer walks); 0 = without (test)
 // How far behind a point on a block the light is looked up instead, in world units (see main); 0 = not at all.
 uniform float u_back;
 // x, y, radius, opacity. Opacity below zero: the same light, and no unit can be in its way from anywhere in the part of
@@ -49,6 +50,11 @@ float spreadOf(int i){
 }
 
 varying vec2 v_texCoords;
+#ifdef MSH_MRT
+// mode 4 (desktop GL3 only, Scene.lightAndAim): modes 0 and 1 in one walk - the light into the first picture, the
+// direction of the light into this second one. The walk is the same for both; it used to be done twice a frame.
+out vec4 aimColor;
+#endif
 
 const int MAX_TILES = 128;  // tiles walked at most towards one light (about 90 tiles of distance); beyond that nothing blocks
 const float OWN = 1.5;      // tiles
@@ -307,6 +313,25 @@ void main(){
     // instead of a few pixels after it.
     float onBlock = u_masked > 0.5 && u_back > 0.0 ? blockOn(floor((world + 4.0) / 8.0)) : 0.0;
 
+    // Mode 3 keeps the largest f of all lights, and a light's f is at least 0.45 of what it would be with nothing in the
+    // way (behind a block it is "a little light"), and exactly that for the lights past NEAR_WALKED (never walked). So,
+    // with no walking at all: the answer is at least the largest of those. A light that could not top that even with
+    // nothing in its way need not be walked to: it cannot change the answer. Lights are walked strongest-in-the-list
+    // first, not nearest first, so without this bound a pixel walked to many lights before "most" grew - the same
+    // picture, with far fewer walks (the pass was the slowest of a big dark base: 6.7 ms).
+    if(u_mode == 3 && u_nearBound > 0.5){
+        for(int i = 0; i < MAX_LIGHTS; i++){
+            if(i >= u_count) break;
+            vec4 l = u_lights[i];
+            float along = length(l.xy - world), dist = along;
+            float high = u_colors[i].a >= 1000.0 ? mod(u_colors[i].a - 1000.0, 100.0) : 0.0;
+            if(high > 0.0) dist = sqrt(along * along + high * high) - high;
+            if(dist >= l.z * WIDE) continue;
+            float full = (1.0 - smoothstep(0.7, WIDE, dist / l.z)) * smoothstep(0.0, 0.5, abs(l.w));
+            most = max(most, i >= NEAR_WALKED ? full : 0.45 * full);
+        }
+    }
+
     for(int i = 0; i < MAX_LIGHTS; i++){
         if(i >= u_count) break;
         // (mode 3: nothing tops a light at full - f is at most 1)
@@ -332,6 +357,8 @@ void main(){
         // before the walk past the blocks - the same picture. (The list goes strongest first. In a big lit base, 1900
         // lights 2.8 radii wide, every pixel walked to well over a hundred of them: 39 ms a frame.)
         if(u_mode == 3 && (1.0 - smoothstep(0.7, WIDE, dist / l.z)) * smoothstep(0.0, 0.5, abs(l.w)) <= most) continue;
+        // (already counted in full by the bound above)
+        if(u_mode == 3 && u_nearBound > 0.5 && i >= NEAR_WALKED) continue;
 
         // below zero: the light sits on a unit of that radius (Scene.pickLights) - nothing to do with blocks
         float code = u_colors[i].a;
@@ -370,8 +397,11 @@ void main(){
         }
     }
 
-    if(u_mode == 0){
+    if(u_mode == 0 || u_mode == 4){
         gl_FragColor = vec4(sum, 1.0);
+#ifdef MSH_MRT
+        aimColor = vec4(0.5 + 0.5 * clamp(aim, -1.0, 1.0), want > 0.0005 ? clamp(through / want, 0.0, 1.0) : 1.0, 1.0);
+#endif
     }else if(u_mode == 1){
         // blue: the share of the lamps' light that gets here past the blocks (1 where no lamp reaches) - the normal maps
         // light a face by the lamps only as much as this (mshaders-shape.frag: a block behind a wall showed its faces

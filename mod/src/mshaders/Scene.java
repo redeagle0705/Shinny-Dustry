@@ -69,6 +69,13 @@ public class Scene{
 
     private FrameBuffer scene, objects, light, aim, before, after, glow;
     private Shader composite, objectShader, lightShader, glowShader;
+    /** The light shader built to write two pictures in one walk (mode 4, lightAndAim); null where that is not to be had. */
+    private Shader lightMrtShader;
+    /** Which output of lightMrtShader the GL put where: the light's and the aim's (0 or 1 each). */
+    private int mrtLightAt, mrtAimAt;
+    /** The raw picture of lightAndAim: two of them, the light's (first) and the aim's (second). */
+    private FrameBuffer mrtRaw;
+    private final java.nio.IntBuffer mrtBuffers = java.nio.ByteBuffer.allocateDirect(8).order(java.nio.ByteOrder.nativeOrder()).asIntBuffer();
     private long beforeFrame = -10, glowFrame = -10, aimFrame = -10, lightFrame = -10;
     private boolean shapeAimed, shapeLit;
     private LightTap tap;
@@ -274,7 +281,10 @@ public class Scene{
             Blending.disabled.apply();
             lightsInFrame = true;
             try{
-                lightPass(light, lightSize(scene.getWidth()), lightSize(scene.getHeight()), 0);
+                int lw = lightSize(scene.getWidth()), lh = lightSize(scene.getHeight());
+                // the glint's light direction comes out of the same walk (made later in the frame otherwise: prepareShape, end)
+                if((wantGlint || wantShape) && aimFrame != frame && lightAndAim(lw, lh)) aimFrame = frame;
+                else lightPass(light, lw, lh, 0);
             }finally{
                 lightsInFrame = false;
             }
@@ -476,41 +486,32 @@ public class Scene{
             lightShader = new Shader(vert, lightsDefine + lightSource){
                 @Override
                 public void apply(){
-                    // one square after another (blitByLights): everything but the lights is set already
-                    if(squared && squareIndex > 0){
-                        sendLights(this, squareCount);
-                        return;
-                    }
-                    setCamera(this);
-                    // the picture's pixels stay put on the ground while the view moves (mshaders-light.frag, u_campos)
-                    float left = Core.camera.position.x - Core.camera.width / 2f, low = Core.camera.position.y - Core.camera.height / 2f;
-                    float grainX = Core.camera.width / Math.max(raw.getWidth(), 1), grainY = Core.camera.height / Math.max(raw.getHeight(), 1);
-                    float fromX = snapped(left, grainX), fromY = snapped(low, grainY);
-                    lightShiftX = (left - fromX) / Core.camera.width;
-                    lightShiftY = (low - fromY) / Core.camera.height;
-                    if(hasUniform("u_campos")) setUniformf("u_campos", fromX, fromY);
-                    if(hasUniform("u_view")) setUniformf("u_view", left, low);
-                    if(hasUniform("u_grain")) setUniformf("u_grain", grainX, grainY);
-                    // units in the way of the light (UnitShades)
-                    boolean shaded = unitsShading();
-                    set(this, "u_unitsOn", shaded ? 1f : 0f);
-                    if(shaded){
-                        unitShades.texture().bind(1);
-                        (lightMask != null ? lightMask : scene.getTexture()).bind(0);
-                        set(this, "u_unitMask", 1);
-                        set(this, "u_unitTop", unitShades.top());
-                        // how much of the light a unit takes away where it is in the way: 1 = all of it
-                        set(this, "u_unitDepth", Math.min(Math.max(ShaderMod.percent(ShaderMod.lightsUnitsDepth, 65), 0f), 1f));
-                    }
-                    set(this, "u_masked", lightMask != null && !lightOpen ? 1f : 0f);
-                    // how far behind a point on a block its light is looked up (mshaders-light.frag): a little over two
-                    // pixels of this picture - one for its smoothing, one for its stretching - and no more than a third of a tile
-                    set(this, "u_back", Math.min(2.25f * Core.camera.width / Math.max(raw.getWidth(), 1), 2.4f));
-                    set(this, "u_own", lightMaskOwn ? 1f : 0f);
-                    set(this, "u_mode", lightMode);
-                    sendLights(this, squared ? squareCount : Math.min(lightCount, lightLimit()));
+                    applyLight(this);
                 }
             };
+            // modes 0 and 1 in one walk, into two pictures at once (lightAndAim) - desktop GL3 only; else they stay two passes
+            lightMrtShader = null;
+            if(Core.gl30 != null && !Vars.mobile && !Core.settings.getBool("mshaders-test-nomrt", false)){
+                try{
+                    Shader m = new Shader(vert, lightsDefine + "#define MSH_MRT\n" + lightSource){
+                        @Override
+                        public void apply(){
+                            applyLight(this);
+                        }
+                    };
+                    int program = arc.util.Reflect.get(Shader.class, m, "program");
+                    mrtLightAt = Core.gl30.glGetFragDataLocation(program, "fragColor");
+                    mrtAimAt = Core.gl30.glGetFragDataLocation(program, "aimColor");
+                    if(mrtLightAt < 0 || mrtAimAt < 0 || mrtLightAt > 1 || mrtAimAt > 1 || mrtLightAt == mrtAimAt){
+                        Log.warn("[mshaders] light and aim in one pass: outputs at @ and @, staying with two passes", mrtLightAt, mrtAimAt);
+                        m.dispose();
+                    }else{
+                        lightMrtShader = m;
+                    }
+                }catch(Throwable t){
+                    Log.warn("[mshaders] light and aim in one pass refused, staying with two passes: @", t.getMessage());
+                }
+            }
             scene = keep(new Kept());
             objects = keep(new Kept());
             light = keep(new Kept());
@@ -799,7 +800,8 @@ public class Scene{
         // blocks, for the normal maps: their lamps are taken one by one with nothing in the way
         if((wantGlint || shapeLit) && lightMask != null && tap != null){
             Blending.disabled.apply();
-            aimPass();
+            // (already made with the lamps' light early in this frame: lampLight)
+            if(aimFrame != Core.graphics.getFrameId()) aimPass();
             aimFrame = Core.graphics.getFrameId();
             shapeAimed = true;
             Blending.normal.apply();
@@ -1078,6 +1080,13 @@ public class Scene{
      * kept at full size, every picture an effect had once used stayed in memory with that effect off (friends of the
      * maker: "the mod takes memory as it loads - make it lighter").
      */
+    /** Two pictures drawn at once (lightAndAim). The builder is only to be reached from a frame buffer of its own. */
+    static class MrtBuffer extends FrameBuffer{
+        MrtBuffer(int w, int h){
+            super(new FrameBufferBuilder(w, h).addBasicColorTextureAttachment(Pixmap.Format.rgba8888).addBasicColorTextureAttachment(Pixmap.Format.rgba8888));
+        }
+    }
+
     static class Kept extends FrameBuffer{
         long used;
 
@@ -1159,7 +1168,8 @@ public class Scene{
             if(wantLight && !takeover){
                 // already made early in this frame if the shadows asked for it (lampLight)
                 if(lightFrame != Core.graphics.getFrameId()){
-                    lightPass(light, w, h, 0);
+                    if(wantGlint && aimFrame != Core.graphics.getFrameId() && lightAndAim(w, h)) aimFrame = Core.graphics.getFrameId();
+                    else lightPass(light, w, h, 0);
                     paintPlain(light, false);
                     paintGround(light, false);
                 }
@@ -1335,7 +1345,7 @@ public class Scene{
         float cx = Core.camera.position.x - Core.camera.width / 2f, cy = Core.camera.position.y - Core.camera.height / 2f;
         float cw = Core.camera.width, ch = Core.camera.height;
         // the light picture begins where its pixels do (see the light shader's u_campos)
-        if(shader == lightShader){
+        if(shader == lightShader || (shader != null && shader == lightMrtShader)){
             cx = snapped(cx, cw / w);
             cy = snapped(cy, ch / h);
         }
@@ -1448,6 +1458,12 @@ public class Scene{
                     // left out of the frame's list) - else they stopped at its edge, in a hard square
                     if(droppedHere.size > 0){
                         if(lightMode == 0) paintDropped();
+                        else if(lightMode == 4){
+                            // plain glows belong to the light only, not to the picture of its direction
+                            mrtOutputs(true);
+                            paintDropped();
+                            mrtOutputs(false);
+                        }
                         droppedHere.clear();
                     }
                     squareIndex++;
@@ -1471,6 +1487,59 @@ public class Scene{
     }
 
     /**
+     * The lamps' light (mode 0) and the direction most light comes from (mode 1) in one walk past the blocks, into light
+     * and aim: the walk is the same for both and was done twice a frame. Desktop GL3 only (two outputs of one shader);
+     * not while the lights go through blocks unstopped (lightOpen), where the aim is made apart.
+     * @return false when not done: then make them the two-pass way
+     */
+    private boolean lightAndAim(int w, int h){
+        if(lightMrtShader == null || !wantLight || lightOpen || Core.settings.getBool("mshaders-test-nomrt", false)) return false;
+        w = Math.max(w, 2);
+        h = Math.max(h, 2);
+        if(mrtRaw == null || mrtRaw.getWidth() != w || mrtRaw.getHeight() != h){
+            if(mrtRaw != null) mrtRaw.dispose();
+            mrtRaw = new MrtBuffer(w, h);
+            for(Texture t : mrtRaw.getTextureAttachments()) t.setFilter(TextureFilter.linear, TextureFilter.linear);
+        }
+        Clock.begin("light+aim");
+        lightMode = 4;
+        // the shaders read the raw picture's size (applyLight, blurShader)
+        raw.resize(w, h);
+        mrtRaw.begin(Color.clear);
+        mrtOutputs(false);
+        blitByLights(lightMask != null ? lightMask : scene.getTexture(), lightMrtShader, w, h, lightCount, 1f, unitsShading());
+        mrtRaw.end();
+        Clock.begin("blur");
+        light.resize(w, h);
+        light.begin(Color.clear);
+        Draw.blit(mrtRaw.getTextureAttachments().get(0), blurShader);
+        light.end();
+        aim.resize(w, h);
+        aim.begin(Color.clear);
+        Draw.blit(mrtRaw.getTextureAttachments().get(1), blurShader);
+        aim.end();
+        Clock.end();
+        Clock.end();
+        return true;
+    }
+
+    /** Where the outputs of what is drawn into mrtRaw go: the light shader's two into their pictures, or (only) one output into the light's alone. */
+    private void mrtOutputs(boolean lightOnly){
+        int first = 0x8CE0, none = 0;
+        mrtBuffers.clear();
+        if(lightOnly){
+            mrtBuffers.put(first).put(none);
+        }else{
+            int[] at = new int[2];
+            at[mrtLightAt] = first;
+            at[mrtAimAt] = first + 1;
+            mrtBuffers.put(at[0]).put(at[1]);
+        }
+        mrtBuffers.flip();
+        Core.gl30.glDrawBuffers(2, mrtBuffers);
+    }
+
+    /**
      * The direction most light comes from, for the glint (the light shader's mode 1).
      * With "light stopped by blocks" switched off it is worked out with nothing in the way of the lights, as that
      * setting says. (It was not: the pass walked from every pixel to every light in reach all the same - the slowest
@@ -1482,6 +1551,44 @@ public class Scene{
         if(!wantLight) lightOpen = true;
         lightPass(aim, lightSize(scene.getWidth()), lightSize(scene.getHeight()), 1);
         lightOpen = was;
+    }
+
+    /** What the light shader is given before each draw (both its builds: lightShader, lightMrtShader). */
+    private void applyLight(Shader s){
+        // one square after another (blitByLights): everything but the lights is set already
+        if(squared && squareIndex > 0){
+            sendLights(s, squareCount);
+            return;
+        }
+        setCamera(s);
+        // the picture's pixels stay put on the ground while the view moves (mshaders-light.frag, u_campos)
+        float left = Core.camera.position.x - Core.camera.width / 2f, low = Core.camera.position.y - Core.camera.height / 2f;
+        float grainX = Core.camera.width / Math.max(raw.getWidth(), 1), grainY = Core.camera.height / Math.max(raw.getHeight(), 1);
+        float fromX = snapped(left, grainX), fromY = snapped(low, grainY);
+        lightShiftX = (left - fromX) / Core.camera.width;
+        lightShiftY = (low - fromY) / Core.camera.height;
+        if(s.hasUniform("u_campos")) s.setUniformf("u_campos", fromX, fromY);
+        if(s.hasUniform("u_view")) s.setUniformf("u_view", left, low);
+        if(s.hasUniform("u_grain")) s.setUniformf("u_grain", grainX, grainY);
+        // units in the way of the light (UnitShades)
+        boolean shaded = unitsShading();
+        set(s, "u_unitsOn", shaded ? 1f : 0f);
+        if(shaded){
+            unitShades.texture().bind(1);
+            (lightMask != null ? lightMask : scene.getTexture()).bind(0);
+            set(s, "u_unitMask", 1);
+            set(s, "u_unitTop", unitShades.top());
+            // how much of the light a unit takes away where it is in the way: 1 = all of it
+            set(s, "u_unitDepth", Math.min(Math.max(ShaderMod.percent(ShaderMod.lightsUnitsDepth, 65), 0f), 1f));
+        }
+        set(s, "u_masked", lightMask != null && !lightOpen ? 1f : 0f);
+        // how far behind a point on a block its light is looked up (mshaders-light.frag): a little over two
+        // pixels of this picture - one for its smoothing, one for its stretching - and no more than a third of a tile
+        set(s, "u_back", Math.min(2.25f * Core.camera.width / Math.max(raw.getWidth(), 1), 2.4f));
+        set(s, "u_own", lightMaskOwn ? 1f : 0f);
+        set(s, "u_mode", lightMode);
+        set(s, "u_nearBound", Core.settings.getBool("mshaders-test-nonearbound", false) ? 0f : 1f);
+        sendLights(s, squared ? squareCount : Math.min(lightCount, lightLimit()));
     }
 
     /** The lights of the list left out of the square being drawn (blitByLights). */
