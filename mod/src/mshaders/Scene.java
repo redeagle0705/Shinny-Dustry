@@ -880,7 +880,10 @@ public class Scene{
         Draw.sort(false);
         Draw.blend(coverBlend);
         Draw.shader(normalShader);
+        Clock.begin("shape-catch");
         int drawn = surfaces.draw();
+        Draw.flush();
+        Clock.end();
         drawn += surfaces.pieceCount();   // (a screen with only construction sites on it is shaded too)
         Draw.flush();
         // what lies on those blocks (items on conveyors) is laid over them as small lumps of their own height, so they are lit as things on the belt instead of showing the belt's relief
@@ -913,7 +916,9 @@ public class Scene{
         prepareShape();
         shapeFrom = normals;
         tintBlend.apply();
+        Clock.begin("shape-light");
         blitByLights(normals.getTexture(), shapeShader, scene.getWidth(), scene.getHeight(), shapeLit ? lightCount : 0, 1f);
+        Clock.end();
         // back to what the frame expects (see copyScene)
         Blending.normal.apply();
     }

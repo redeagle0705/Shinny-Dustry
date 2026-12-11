@@ -1344,12 +1344,17 @@ public class Surfaces{
         int y0 = Math.max((int)((Core.camera.position.y - hh) / Vars.tilesize) - margin, 0);
         int x1 = Math.min((int)((Core.camera.position.x + hw) / Vars.tilesize) + margin, Vars.world.width() - 1);
         int y1 = Math.min((int)((Core.camera.position.y + hh) / Vars.tilesize) + margin, Vars.world.height() - 1);
+        // which blocks have maps, by id: looked up for every tile in view (in the map of blocks that was a good share of the pass)
+        int ids = Vars.content.blocks().size;
+        if(mapped.length < ids) mapped = new boolean[ids];
+        java.util.Arrays.fill(mapped, false);
+        for(Block b : layers.keys()) if(b.id < mapped.length) mapped[b.id] = true;
         int drawn = 0;
         for(int x = x0; x <= x1; x++){
             for(int y = y0; y <= y1; y++){
                 Tile tile = Vars.world.tile(x, y);
                 Building build = tile == null ? null : tile.build;
-                if(build == null || build.tile != tile || !layers.containsKey(build.block)) continue;
+                if(build == null || build.tile != tile || build.block.id >= mapped.length || !mapped[build.block.id]) continue;
                 // the same rule the game draws buildings by (BlockRenderer.drawBlocks): nothing that the fog of war hides
                 if(build.inFogTo(Vars.player.team()) && !build.wasVisible) continue;
                 if(capture(build, true)) drawn++;
@@ -1460,7 +1465,7 @@ public class Surfaces{
 
     /** The maps of those sprites, in the order of their layers as the game sorts them, each where its sprite was. */
     private void lay(Seq<Shot> list){
-        list.sort(shotsByLayer);
+        sortByLayer(list);
         for(int i = 0; i < list.size; i++){
             Shot s = list.get(i);
             // The angle rides along as a colour: red = cosine, green = sine (0..1); blue says which way the sprite is
@@ -1469,6 +1474,57 @@ public class Surfaces{
             Draw.color(Mathf.cosDeg(s.degrees) * 0.5f + 0.5f, Mathf.sinDeg(s.degrees) * 0.5f + 0.5f, (s.width < 0f ? 0.25f : 0f) + (s.height < 0f ? 0.5f : 0f), s.shine);
             Draw.rect(s.map, s.x + s.width / 2f, s.y + s.height / 2f, s.width, s.height, s.originX, s.originY, s.degrees);
         }
+    }
+
+    /** Which blocks have maps, by block id (draw). */
+    private boolean[] mapped = new boolean[0];
+    private final arc.struct.FloatSeq layerKeys = new arc.struct.FloatSeq();
+    private int[] layerStart = new int[0], layerOf = new int[0];
+    private Shot[] sortedShots = new Shot[0];
+
+    /**
+     * The same order list.sort(shotsByLayer) gives - by z, and in the order laid down where z is the same (that sort
+     * keeps it) - by sharing them out among their few layers instead of comparing them: thousands of shots in a dense
+     * base lie on a handful of layers, and the sort was the largest part of the pass.
+     */
+    private void sortByLayer(Seq<Shot> list){
+        int n = list.size;
+        if(n < 2) return;
+        layerKeys.clear();
+        if(layerOf.length < n) layerOf = new int[n * 2];
+        Object[] items = list.items;
+        int last = -1;
+        for(int i = 0; i < n; i++){
+            float z = ((Shot)items[i]).z;
+            int k = last >= 0 && Float.compare(layerKeys.items[last], z) == 0 ? last : -1;
+            for(int j = 0; k < 0 && j < layerKeys.size; j++) if(Float.compare(layerKeys.items[j], z) == 0) k = j;
+            if(k < 0){
+                if(layerKeys.size >= 64 || Core.settings.getBool("mshaders-test-oldsort", false)){
+                    list.sort(shotsByLayer);
+                    return;
+                }
+                k = layerKeys.size;
+                layerKeys.add(z);
+            }
+            layerOf[i] = k;
+            last = k;
+        }
+        int m = layerKeys.size;
+        if(layerStart.length < m + 1) layerStart = new int[m * 2 + 1];
+        // the layers in order of z (a few: sorted by hand), then where each begins
+        int[] rank = new int[m];
+        for(int a = 0; a < m; a++){
+            int below = 0;
+            for(int b = 0; b < m; b++) if(Float.compare(layerKeys.items[b], layerKeys.items[a]) < 0) below++;
+            rank[a] = below;
+        }
+        java.util.Arrays.fill(layerStart, 0, m + 1, 0);
+        for(int i = 0; i < n; i++) layerStart[rank[layerOf[i]] + 1]++;
+        for(int r = 0; r < m; r++) layerStart[r + 1] += layerStart[r];
+        if(sortedShots.length < n) sortedShots = new Shot[n * 2];
+        for(int i = 0; i < n; i++) sortedShots[layerStart[rank[layerOf[i]]]++] = (Shot)items[i];
+        System.arraycopy(sortedShots, 0, items, 0, n);
+        java.util.Arrays.fill(sortedShots, 0, n, null);
     }
 
     private void recycle(Seq<Shot> list){

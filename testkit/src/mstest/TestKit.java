@@ -1204,6 +1204,7 @@ public class TestKit extends Mod{
                     camSet = true;
                 }
                 case "blocks" -> placeBlocks();
+                case "pave" -> pave(v);
                 case "churn" -> churn = Boolean.parseBoolean(v);
                 case "construct" -> construct = Boolean.parseBoolean(v);
                 case "hot" -> hot = Boolean.parseBoolean(v);
@@ -2333,6 +2334,43 @@ public class TestKit extends Mod{
     }
 
     /** Puts a few buildings of different sizes on open land inside the view and centres the camera on them (sandbox, test profile). */
+    /**
+     * pave=WxH/block/block/...: the ground around the view centre, W by H tiles, cleared and laid full of those blocks in
+     * bands (each band as tall as its block, the blocks taken in turn) - a dense base, for timing what is drawn per block.
+     */
+    void pave(String v){
+        String[] parts = v.split("/");
+        String[] wh = parts[0].split("x");
+        int w = Integer.parseInt(wh[0]), h = Integer.parseInt(wh[1]);
+        int cx = (int)(camX / Vars.tilesize), cy = (int)(camY / Vars.tilesize);
+        int x0 = cx - w / 2, y0 = cy - h / 2;
+        var team = Vars.player.team();
+        Vars.state.rules.teams.get(team).cheat = true;
+        for(int dx = 0; dx < w; dx++) for(int dy = 0; dy < h; dy++){
+            var t = Vars.world.tile(x0 + dx, y0 + dy);
+            if(t == null) continue;
+            if(t.block() != Blocks.air) t.setAir();
+            if(t.floor().isDeep()) t.setFloor(Blocks.darksand.asFloor());
+        }
+        int y = y0, k = 0, placed = 0;
+        while(y < y0 + h){
+            var block = Vars.content.block(parts[1 + k % (parts.length - 1)]);
+            k++;
+            if(block == null) continue;
+            int s = block.size;
+            if(y + s > y0 + h) break;
+            for(int x = x0; x + s <= x0 + w; x += s){
+                var t = Vars.world.tile(x + (s - 1) / 2, y + (s - 1) / 2);
+                if(t != null){
+                    t.setBlock(block, team);
+                    placed++;
+                }
+            }
+            y += s;
+        }
+        Log.info("[mstest] paved @x@ with @ blocks", w, h, placed);
+    }
+
     void placeBlocks(){
         int w = 16, h = 7;
         for(int x = viewX; x + w <= viewX + viewW; x++){
