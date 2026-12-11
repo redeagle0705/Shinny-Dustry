@@ -1726,6 +1726,30 @@ public class Scene{
         Blending.disabled.apply();
     }
 
+    /** The frame's glowing ground by tile (groundIntoNear); and (test) how many of its glows were left out as changing nothing. */
+    private final arc.struct.IntIntMap groundAt = new arc.struct.IntIntMap();
+    int groundSkipped;
+
+    private static int groundKey(float x, float y){
+        return Math.round(x / Vars.tilesize) * 65536 + Math.round(y / Vars.tilesize);
+    }
+
+    /** Has the ground glow at o a glow on all eight tiles around it, each at least as wide and as strong? */
+    private boolean inGroundField(float[] g, int o){
+        float x = g[o], y = g[o + 1];
+        for(int dx = -1; dx <= 1; dx++){
+            for(int dy = -1; dy <= 1; dy++){
+                if(dx == 0 && dy == 0) continue;
+                float nx = x + dx * Vars.tilesize, ny = y + dy * Vars.tilesize;
+                int j = groundAt.get(groundKey(nx, ny), -1);
+                if(j < 0) return false;
+                int p = j * LightTap.groundStride;
+                if(Math.abs(g[p] - nx) > 0.01f || Math.abs(g[p + 1] - ny) > 0.01f || g[p + 2] < g[o + 2] || g[p + 6] < g[o + 6]) return false;
+            }
+        }
+        return true;
+    }
+
     /**
      * Dark maps: the glow of the ground counts as light for the deepening of the dark too. "How near a light is" (near,
      * the light shader's mode 3) is worked out from the lights with a place only, so a field of slag or a pipe of it far
@@ -1742,10 +1766,30 @@ public class Scene{
         Draw.flush();
         Draw.sort(false);
         Draw.color();
+        boolean skip = !Core.settings.getBool("mshaders-test-allground", false);
+        if(skip){
+            groundAt.clear();
+            for(int i = 0; i < n; i++){
+                int o = i * LightTap.groundStride;
+                groundAt.put(groundKey(g[o], g[o + 1]), i);
+            }
+        }
         near.begin();
         Gl.blendEquationSeparate(Gl.max, Gl.max);
         for(int i = 0; i < n; i++){
             int o = i * LightTap.groundStride;
+            // A glow inside a field of glowing ground changes nothing here: the glows are put together by the largest,
+            // and each of its eight neighbours glows at least as strongly and as wide. Every point further than about
+            // 5.7 units from its middle is nearer the middle of one of them (they are 8 units away, one every 45
+            // degrees); every point nearer than that lies within 14 units of a neighbour, inside the full middle of
+            // that one's glow (0.2 of the radius, here kept to 0.18) once the glow is wide enough. A lake of slag
+            // was hundreds of these, each 2.8 times as wide as the glow itself - painted over each other for nothing.
+            // Only every other tile both ways may be left out, so the neighbours this leans on are always drawn (left
+            // out side by side, a whole lake leaned on glows that were not there either, and its middle went dark).
+            if(skip && (Math.round(g[o] / Vars.tilesize) & 1) == 0 && (Math.round(g[o + 1] / Vars.tilesize) & 1) == 0 && g[o + 2] * wide * 0.5f * 0.18f >= 14f && inGroundField(g, o)){
+                groundSkipped++;
+                continue;
+            }
             float v = Math.min(g[o + 6] * level * 2.5f, 1f);
             Draw.color(v, v, v, v);
             Draw.rect(groundRegion, g[o], g[o + 1], g[o + 2] * wide, g[o + 2] * wide);
