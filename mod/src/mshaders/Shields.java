@@ -99,8 +99,11 @@ public class Shields{
         // that name points at our file just while the object is built (as ShadowFx does with the darkness)
         String name = "shaders/shield.frag";
         Fi before = Vars.tree.get(name);
+        // the outline field (ShieldField) first: with it, the shader is built with its code in (and without, if that fails)
+        ShieldField.init();
+        for(int attempt = 0; attempt < 2 && ours == null; attempt++)
         try{
-            Vars.tree.addFile(name, Vars.tree.get("shaders/mshaders-shield.frag"));
+            Vars.tree.addFile(name, ShieldField.withField(Vars.tree.get("shaders/mshaders-shield.frag")));
             ours = new ShieldShader(){
                 @Override
                 public void apply(){
@@ -129,6 +132,18 @@ public class Shields{
                     }
                     setUniformi("u_backdrop", 3);
                     setUniformf("u_refract", refract);
+                    // the outline field, made this frame from these very shapes (ShieldField), on unit 4
+                    Texture field = on ? ShieldField.now() : null;
+                    if(field != null){
+                        field.bind(4);
+                        Gl.activeTexture(Gl.texture0);
+                    }
+                    if(hasUniform("u_field")){
+                        setUniformi("u_field", 4);
+                        setUniformf("u_fieldOn", field != null ? 1f : 0f);
+                        setUniformf("u_fieldCap", ShieldField.capIn, ShieldField.capOut);
+                        setUniformf("u_fieldTexel", Math.max(ShieldField.texelWorld(), 0.001f));
+                    }
                     boolean turns = on && Core.settings.getBool(ShaderMod.shieldsTurns, true);
                     for(int i = 0; i < startsKept; i++){
                         float age = Time.time - startAt[i];
@@ -156,8 +171,14 @@ public class Shields{
                 }
             };
         }catch(Throwable t){
-            Log.err("[mshaders] shield shader unavailable, shields stay as the game draws them", t);
             ours = null;
+            if(ShieldField.usable){
+                Log.err("[mshaders] shield shader with the outline field failed, built again without it", t);
+                ShieldField.usable = false;
+            }else{
+                Log.err("[mshaders] shield shader unavailable, shields stay as the game draws them", t);
+                attempt = 2;
+            }
         }finally{
             Vars.tree.addFile(name, before);
         }
@@ -184,8 +205,16 @@ public class Shields{
             Fx.shieldBreak.lifetime = turnsOn() ? 60f : breakLife;
         });
         Events.run(Trigger.draw, () -> {
+            ShieldField.frameStart();
             findInView();
             lights();
+            // the outline field: right after the game has drawn the shapes, before it lays them over the screen
+            if(ShieldField.on() && Shaders.shield == ours && Vars.renderer.animateShields
+                && (ShaderMod.percent(ShaderMod.shieldsBubble, 100) > 0f || ShieldField.lightWanted) && (anyInView() || !round.isEmpty())){
+                float z = Draw.z();
+                Draw.draw(Layer.shields + 0.99f, ShieldField.build);
+                Draw.z(z);
+            }
             if(turnsOn()) watchStarts();
             // the shields are drawn into their buffer from Layer.shields - 1 (Draw.drawRange): just before that, the
             // world as it stands is copied for the refraction - only while some shield is in view
@@ -595,6 +624,14 @@ public class Shields{
         if(!Vars.state.rules.lighting || Vars.renderer.lights == null || !Core.settings.getBool(ShaderMod.shieldsOn, true)) return;
         float strength = ShaderMod.percent(ShaderMod.shieldsLight, 100);
         if(strength <= 0f) return;
+        // shaped as the shields are drawn (ShieldField), every kind of shield, merged ones as one
+        if(ShieldField.on() && Shaders.shield == ours && Vars.renderer.animateShields && Vars.enableLight
+            && !Core.settings.getBool("mshaders-test-shieldlight-round", false)){
+            ShieldField.lightStrength = strength;
+            ShieldField.lightWanted = true;
+            Vars.renderer.lights.add(ShieldField.lightRun);
+            return;
+        }
         Rect view = Core.camera.bounds(Tmp.r1);
         for(TeamData data : Vars.state.teams.present){
             for(var build : Vars.indexer.getFlagged(data.team, BlockFlag.shield)){

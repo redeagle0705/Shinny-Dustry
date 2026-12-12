@@ -1834,6 +1834,7 @@ public class Scene{
         if(deepen){
             lightPass(near, w, h, 3);
             groundIntoNear();
+            ShieldField.drawNear(near);
         }
         rawLight(w, h, 2);
         gameLight.resize(w, h);
@@ -1863,9 +1864,11 @@ public class Scene{
             Draw.rect(circleRegion, g[o], g[o + 1], g[o + 2] * wide, g[o + 2] * wide);
         }
         Draw.color();
+        ShieldField.lightTarget = gameLight;
         for(Runnable run : extras){
             run.run();
         }
+        ShieldField.lightTarget = null;
         float[] d = tap.data.items;
         int n = tap.data.size / LightTap.stride;
         for(int i = 0; i < n; i++){

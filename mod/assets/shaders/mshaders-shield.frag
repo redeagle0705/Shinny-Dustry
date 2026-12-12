@@ -30,6 +30,14 @@ uniform float u_pxw;        // world units per screen pixel (large when zoomed f
 uniform vec4 u_shields[MAX_SHIELDS];  // the shields in view: x, y, radius in world units, a number of their own 1 .. 2 (0 = not in use)
 uniform vec4 u_info[MAX_SHIELDS];     // of each: how many sides, the angle of its first corner (degrees), how much is used up (0 = whole .. 1 = about to break)
 uniform vec4 u_starts[MAX_SHIELDS];   // shields that have just come on: x, y in world units, age in ticks, full radius (0 = not in use)
+#ifdef MSH_FIELD
+// The outline of all the shields as drawn this frame (ShieldField.java): r = how deep inside (times u_fieldCap.x), g = how
+// far outside, ba = which way the nearest outline is (0.5 + 0.5 * direction). A quarter of the screen's size.
+uniform sampler2D u_field;
+uniform float u_fieldOn;      // 1 when made this frame
+uniform vec2 u_fieldCap;      // world units of r = 1 and g = 1
+uniform float u_fieldTexel;   // world units per texel of it
+#endif
 
 varying vec2 v_texCoords;
 
@@ -313,6 +321,7 @@ void main(){
     // (by the nearest middle, the faces of two shields that had merged ran into each other - "this looks a bit odd").
     float faceDepth = -1e9, apothem = 1.0;
     vec2 out2 = vec2(0.0);
+    vec2 faceForm = vec2(12.0, 0.0);    // sides and first corner of the shield whose faces these are
     if(u_bubble > 0.001){
         for(int k = 0; k < MAX_SHIELDS; k++){
             vec4 sh = u_shields[k];
@@ -332,9 +341,42 @@ void main(){
                 faceDepth = depth;
                 apothem = ap;
                 out2 = o;
+                faceForm = f;
             }
         }
     }
+#ifdef MSH_FIELD
+    // Where shields have merged, the shape is deeper than any one of them: the faces follow the outline of the whole
+    // (the maker: "set the shield's shading by the outline the game draws"). A shield on its own keeps its exact
+    // faces - the field takes over only where the outline is clearly further than that shield's own edge, and only
+    // where that is sure: an outline off the screen is not in the field, so near the edge of the screen it is known only
+    // that the shape reaches at least to there. A shield not among those listed (more in view than the list holds,
+    // shields of other mods) gets its faces from the field alone.
+    if(u_bubble > 0.001 && u_fieldOn > 0.5){
+        vec4 fl = texture2D(u_field, v_texCoords);
+        if(fl.r > 0.5 / 255.0){
+            float fd = fl.r * u_fieldCap.x;
+            vec2 lo = coords - u_offset, hi = u_offset + u_texsize - coords;
+            float edgeDist = min(min(lo.x, lo.y), min(hi.x, hi.y));
+            bool sure = fd <= edgeDist;
+            bool listed = faceDepth > -3.0;
+            float est = sure ? fd : max(edgeDist, max(faceDepth, 0.0));
+            float w = listed ? smoothstep(1.0, 3.0, (est - faceDepth) / u_fieldTexel) : 1.0;
+            if(w > 0.0){
+                vec2 way = fl.ba * 2.0 - 1.0;
+                if((sure || !listed) && dot(way, way) > 0.01){
+                    // the way to the nearest outline, turned to the nearest face of the shield's own shape: flat faces
+                    float sides = max(faceForm.x, 3.0), stp = 6.2831853 / sides;
+                    float k = floor((atan(way.y, way.x) - radians(faceForm.y)) / stp);
+                    float fa = radians(faceForm.y) + (k + 0.5) * stp;
+                    if(w > 0.5 || !listed) out2 = vec2(cos(fa), sin(fa));
+                }
+                if(!listed) apothem = 64.0;
+                faceDepth = listed ? mix(faceDepth, est, w) : est;
+            }
+        }
+    }
+#endif
     // (only inside one of the shields listed: a point of a shield left out of the list - more in view than it holds -
     // is not cut with the faces of another shield far off)
     if(u_bubble > 0.001 && faceDepth > -3.0){
