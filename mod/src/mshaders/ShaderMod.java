@@ -143,7 +143,7 @@ public class ShaderMod extends Mod{
         liquids.init();
         shadow.init(scene);
         ice.init(scene);
-        floors.init();
+        floors.init(scene);
         Shields.init(scene);
         Skies.init(scene);
         HeatHaze.init();

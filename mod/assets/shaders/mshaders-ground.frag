@@ -8,6 +8,7 @@
 //   5 grass   gusts of wind running over it, blades leaning with them
 //   6 hot     the glowing parts of the tile pulse, glowing cracks, the air over it shimmers
 //   7 metal   a sheen that slides when the camera moves, fine scratches
+//   8 ice     the look of mshaders-ice.frag (when the ice is drawn in this layer: FloorFx.iceMerged), mirror and all
 // Drawn like the liquids: the tiles of all these kinds are first drawn into the effect buffer (u_texture, alpha 0
 // everywhere else), then that buffer goes to the screen through this shader - once. Which kind a pixel is comes from
 // u_kinds, a picture of the map with one texel per tile (FloorFx.java).
@@ -15,7 +16,7 @@
 // cleared, drawn into and laid over the whole screen. On a phone that - not the arithmetic below - was the cost.)
 uniform sampler2D u_texture;
 uniform sampler2D u_noise;   // sprites/noise.png, 128x128, repeating, linear filtered; one blob is about 1/25 of it
-uniform sampler2D u_kinds;   // one texel per tile, nearest: the upper 3 bits of red = the kind; the rest = where the tile's ore sprite is (below)
+uniform sampler2D u_kinds;   // one texel per tile, nearest: the upper 4 bits of red = the kind; the rest = where the tile's ore sprite is (below)
 uniform vec2 u_tiles;        // size of the map in tiles; 0 = no such picture, everything is drawn as it is
 uniform sampler2D u_ores;    // the game's sprite sheet with the ore sprites on it
 uniform vec2 u_sheet;        // its size in pixels; 0 = none, the ores are shaded as part of the ground
@@ -53,6 +54,10 @@ uniform float u_hasSolid;    // 0 = no such picture
 uniform sampler2D u_pileField; // the shape of the sand piles over the view, worked out once a frame (Skies.makeField)
 uniform float u_hasField;    // 0 = not made: worked out here, per pixel
 uniform vec4 u_fieldRect;    // the world rectangle it covers: x, y, width, height
+uniform float u_ice;         // strength of the ice look, 1 = default (kind 8)
+uniform float u_reflect;     // the ice's reflection strength, 0 = off
+
+#include "mshaders-reflect.glsl"
 
 varying vec2 v_texCoords;
 
@@ -72,12 +77,12 @@ float hash1(vec2 p){
 }
 
 float kindAt(vec2 world){
-    return floor(floor(texture2D(u_kinds, (world + 4.0) / (8.0 * u_tiles)).r * 255.0 + 0.5) / 32.0 + 0.01);
+    return floor(floor(texture2D(u_kinds, (world + 4.0) / (8.0 * u_tiles)).r * 255.0 + 0.5) / 16.0 + 0.01);
 }
 
 // 1 where a tile takes puddles (dry ground other than snow and hot rock)
 float puddleGround(float k){
-    return (k > 0.5 && k < 2.5) || (k > 3.5 && k < 5.5) || k > 6.5 ? 1.0 : 0.0;
+    return (k > 0.5 && k < 2.5) || (k > 3.5 && k < 5.5) || (k > 6.5 && k < 7.5) ? 1.0 : 0.0;
 }
 
 // Rain on this ground (drawn here, in the ground's own layer, so it lies under the blocks, units and shots - in the
@@ -155,7 +160,7 @@ vec3 rainOn(vec3 color, vec2 world, float kind){
 // how much of this place is ground of the given test, blended over the four tiles around it (so it thins out towards
 // ground that takes none, instead of stopping at a tile's square edge)
 float snowGround(float k){
-    return k > 0.5 && (k < 5.5 || k > 6.5) ? 1.0 : 0.0;    // every dry ground but hot rock
+    return k > 0.5 && (k < 5.5 || (k > 6.5 && k < 7.5)) ? 1.0 : 0.0;    // every dry ground but hot rock (and not ice)
 }
 float roomFor(vec2 world, bool snowTest){
     vec2 t = (world + 4.0) / 8.0 - 0.5, base = floor(t), f = fract(t);
@@ -370,16 +375,46 @@ vec4 tileBytes(vec2 world){
 
 // Whether the tile with those bytes has an ore on it.
 bool hasOre(vec4 bytes){
-    return mod(bytes.r, 32.0) + bytes.g + bytes.b + bytes.a > 0.5;
+    return mod(bytes.r, 16.0) + bytes.g + bytes.b + bytes.a > 0.5;
 }
 
 // How much of that place is ore: the alpha of the tile's ore sprite there (its drop shadow, alpha 0.3, is not ore).
 float oreOn(vec2 world, vec4 bytes){
     if(!hasOre(bytes)) return 0.0;
-    vec2 corner = vec2(mod(bytes.r, 32.0) * 256.0 + bytes.g, bytes.b * 256.0 + bytes.a);
+    vec2 corner = vec2(mod(bytes.r, 16.0) * 256.0 + bytes.g, bytes.b * 256.0 + bytes.a);
     vec2 f = fract((world + 4.0) / 8.0);
     // (the sheet has its first row on top)
     return smoothstep(0.5, 0.9, texture2D(u_ores, (corner + vec2(f.x, 1.0 - f.y) * u_oreSize) / u_sheet).a);
+}
+
+// The ice (kind 8): as mshaders-ice.frag does it, step for step - depth, cracks, sheen, frost, the mirror.
+vec3 iceLook(vec3 color, vec2 world, vec2 eye, float t){
+    // depth: thicker, bluer ice in broad patches
+    float thick = noise(world / 640.0 + 0.21) * 0.6 + noise(world / 290.0 + 0.67) * 0.4;
+    color = mix(color, color * vec3(0.78, 0.88, 1.03), smoothstep(0.35, 0.65, thick) * 0.55 * u_ice);
+    // cracks under the surface, in patches
+    float c1 = cellBorder(world / 38.0 + (noise(world / 170.0) - 0.5) * 0.6);
+    float patches = smoothstep(0.38, 0.58, noise(world / 520.0 + 0.83));
+    float crack = (1.0 - smoothstep(0.0, 0.030, c1)) * patches;
+    float edge = ((1.0 - smoothstep(0.030, 0.085, c1)) * patches) - crack;
+    color *= 1.0 - crack * 0.20 * u_ice;
+    color += edge * 0.07 * u_ice;
+    // sheen that slides when the camera moves
+    vec2 slide = world - eye * 0.30;
+    float along = dot(slide, vec2(0.7071, 0.7071)), across = dot(slide, vec2(-0.7071, 0.7071));
+    float s = noise(vec2(along / 900.0, across / 190.0)) * 0.65 + noise(vec2(along / 420.0, across / 85.0) + 0.4) * 0.35;
+    float sheen = smoothstep(0.50, 0.72, s);
+    color += sheen * 0.13 * u_ice * vec3(0.90, 0.96, 1.0);
+    // frost glints
+    vec2 fr = world - eye * 0.12;
+    float f = noise(fr / 14.0 + vec2(t * 0.010, 0.0)) * noise(fr / 9.0 - vec2(0.0, t * 0.008));
+    color += smoothstep(0.40, 0.47, f) * 0.38 * u_ice;
+    // reflections: steady and barely bent
+    if(u_reflect > 0.001){
+        vec2 bend = vec2(noise(world / 150.0) - 0.5, noise(world / 150.0 + 0.5) - 0.5) * 1.2;
+        color = reflected(color, world, bend, 0.9 + 0.5 * sheen, u_reflect * 0.55 * u_ice, u_reflect * 1.1 * u_ice);
+    }
+    return color;
 }
 
 void main(){
@@ -398,8 +433,9 @@ void main(){
     // which kind of ground the tile under this pixel is (tile n covers n * 8 - 4 .. n * 8 + 4); 0 = none of them:
     // the edge of one of these floors lying over a tile of another floor, which is drawn as it is
     vec4 bytes = u_tiles.x > 0.5 ? tileBytes(world) : vec4(0.0);
-    float kind = floor(bytes.r / 32.0 + 0.01);
+    float kind = floor(bytes.r / 16.0 + 0.01);
     bool hot = kind > 5.5 && kind < 6.5;
+    bool ice = kind > 7.5 && kind < 8.5;
     // An ore is drawn with its floor, into this layer. How much of this pixel is ore:
     bool oreTile = u_sheet.x > 0.5 && hasOre(bytes);
     float ore = oreTile ? oreOn(world, bytes) : 0.0;
@@ -421,20 +457,29 @@ void main(){
     // (Not on hot rock: its light parts are glowing cracks, which are lower, not higher.)
     // smaller than a screen pixel it would only be noise: it fades out when zoomed far out
     float near = 1.0 - smoothstep(0.45, 1.0, u_px);
-    if(!hot && u_relief > 0.001 && near > 0.0){
+    // (on ice only at an ore and right at its rim: the ice itself stays flat)
+    if(!hot && (!ice || oreTile) && u_relief > 0.001 && near > 0.0){
         // one sprite pixel (a quarter of a world unit), but never less than a screen pixel
         vec2 pace = u_sunDir * max(0.25, u_px);
         vec2 reach = pace / u_resolution;
         vec4 lit = texture2D(u_texture, v_texCoords + reach), shaded = texture2D(u_texture, v_texCoords - reach);
-        // not across the edge of the layer, where the buffer is empty
-        if(lit.a > 0.99 && shaded.a > 0.99){
+        // not across the edge of the layer, where the buffer is empty - nor across the edge of the ice, which had a
+        // layer of its own (with the ice in this layer, the step from dark rock up to the light ice drew a dark seam
+        // all along its rim). Looked up only where a sample lies on another tile.
+        bool apart = false;
+        if(u_tiles.x > 0.5){
+            vec2 here = floor((world + 4.0) / 8.0), toSun = world + pace, fromSun = world - pace;
+            if(any(notEqual(floor((toSun + 4.0) / 8.0), here)) && (abs(kindAt(toSun) - 8.0) < 0.5) != ice) apart = true;
+            if(any(notEqual(floor((fromSun + 4.0) / 8.0), here)) && (abs(kindAt(fromSun) - 8.0) < 0.5) != ice) apart = true;
+        }
+        if(!apart && lit.a > 0.99 && shaded.a > 0.99){
             float rise = dot(lit.rgb - shaded.rgb, vec3(0.299, 0.587, 0.114));
             // Sand and grass get less of it. Their tiles are covered in small marks - streaks of sand, blades of grass
             // - and with every one of them standing up at full strength the ground read as a field of pebbles
             // (a friend of the maker's: "less shadow on grass and sand"). They are soft ground: a hint is enough.
             // (Shading the sand as dunes instead was tried and taken out again: among ground that is flat everywhere
             // else, the sand alone seemed to rise.)
-            float keep = (kind > 1.5 && kind < 2.5) || (kind > 4.5 && kind < 5.5) ? SOFT_RELIEF : 1.0;
+            float keep = ice ? 0.0 : (kind > 1.5 && kind < 2.5) || (kind > 4.5 && kind < 5.5) ? SOFT_RELIEF : 1.0;
             // An ore lies on the ground: it stands above it whatever the two colours are. (Read as heights like the
             // rest, an ore was pebbles on dark rock - and holes on sand and grass, which are lighter than it.) At
             // the rim of an ore the step is the ore's height; the ground beside it is not lit by it, only shaded.
@@ -541,7 +586,7 @@ void main(){
         }
         // the rock around it catches a little of the glow
         color += (1.0 - heat) * smoothstep(0.45, 0.80, pulse) * vec3(0.070, 0.020, 0.0) * a;
-    }else{
+    }else if(kind < 7.5){
         float a = u_a7;
         // sheen: long soft bands on the diagonal. Tied to the ground only in part, so it slides when the camera moves.
         vec2 slide = world - eye * 0.35;
@@ -552,11 +597,14 @@ void main(){
         color *= 1.0 - (1.0 - sheen) * 0.04 * a;
         // fine scratches along the same diagonal
         if(fine > 0.0) color *= 1.0 + (noise(vec2(along / 160.0, across / 14.0)) - 0.5) * 0.07 * a * fine;
+    }else{
+        color = iceLook(color, world, eye, t);
     }
 
     if(ore > 0.0 && !hot) color = mix(color, plain, ore);
 
-    if(u_tiles.x > 0.5){
+    // (no weather on the ice, as in its own layer)
+    if(u_tiles.x > 0.5 && !ice){
         // ores stay readable under snow and drifted sand (they are what the player is looking for)
         vec3 bare = color;
         if(u_sand.x > 0.001 || u_sand.y > 0.001) color = sandOn(color, world, kind, fine);

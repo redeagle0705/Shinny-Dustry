@@ -36,6 +36,11 @@ import mindustry.world.blocks.environment.*;
  * where the ore is, exactly: the picture of the map also holds, for every tile, where in the game's sprite sheet the
  * ore sprite of that tile is, and the shader reads the sprite's alpha there. What is ore is raised above the ground it
  * lies on, whatever the two colours are, and is left out of what the wind and the cracks do to the ground.
+ *
+ * Ice. It had a layer of its own (IceFx), and so a second clear of the effect buffer and a second blit over the whole
+ * screen in every frame with ice in view. Now (hidden setting mshaders-ice-merge, on by default) the ice floors are one
+ * more kind here (8), with the look of mshaders-ice.frag; IceFx then keeps its layer empty. It needs two more texture
+ * units for the mirror pictures (8 and 9): a card with fewer than ten keeps the ice in its own layer.
  */
 public class FloorFx{
     /** One kind of ground: its number in the shader, its strength setting and the floors it covers (internal names). */
@@ -45,12 +50,19 @@ public class FloorFx{
         final String[] names;
         final Seq<Block> floors = new Seq<>();
         boolean applied;
+        /** the ice: switched by its own setting (ShaderMod.iceOn), not by the ground's, and only when merged */
+        boolean ice;
 
         Kind(int id, String setting, String... names){
             this.id = id;
             this.setting = setting;
             this.uniform = "u_a" + id;
             this.names = names;
+        }
+
+        Kind ice(){
+            ice = true;
+            return this;
         }
     }
 
@@ -67,7 +79,24 @@ public class FloorFx{
             "metal-floor-5", "dark-panel-1", "dark-panel-2", "dark-panel-3", "dark-panel-4", "dark-panel-5", "dark-panel-6",
             "metal-tiles-1", "metal-tiles-2", "metal-tiles-3", "metal-tiles-4", "metal-tiles-5", "metal-tiles-6", "metal-tiles-7",
             "metal-tiles-8", "metal-tiles-9", "metal-tiles-10", "metal-tiles-11", "metal-tiles-12", "metal-tiles-13"),
+        // (ice-snow is left out, as in IceFx: it is snow with lumps of ice; it is snow here)
+        new Kind(8, ShaderMod.iceStrength, "ice", "red-ice").ice(),
     };
+
+    /** Whether the ice is drawn in this layer (one of the kinds) instead of a layer of its own (IceFx). */
+    static boolean iceMerged(){
+        FloorFx fx = current;
+        return fx != null && fx.ready && fx.unitsForIce && Core.settings.getBool("mshaders-ice-merge", true);
+    }
+
+    /** The layer of the ground (null until made). */
+    static CacheLayer layer(){
+        return current == null ? null : current.layer;
+    }
+
+    /** enough texture units for the ice's mirror pictures (8 and 9) */
+    private boolean unitsForIce;
+    private Scene scene;
 
     /** The one in use (for the weather on the ground, which needs to know what floor is where). */
     static FloorFx current;
@@ -84,9 +113,9 @@ public class FloorFx{
     private Texture oreSheet;
     private int oreSize;
     /**
-     * Which kind the floor of every tile is, and where its ore sprite is: one texel per tile. The upper three bits of
-     * red = the kind; the lower five bits of red and green = x of the ore sprite in the sheet, blue and alpha = y
-     * (both 0 = no ore).
+     * Which kind the floor of every tile is, and where its ore sprite is: one texel per tile. The upper four bits of
+     * red = the kind; the lower four bits of red and green = x of the ore sprite in the sheet, blue and alpha = y
+     * (both 0 = no ore). (Four bits for the kind since the ice is one: x had thirteen, the sheets are 4096 wide.)
      */
     private Pixmap pixmap;
     private Texture texture;
@@ -96,8 +125,14 @@ public class FloorFx{
         return ready;
     }
 
-    public void init(){
+    public void init(Scene scene){
         current = this;
+        this.scene = scene;
+        try{
+            unitsForIce = Gl.getInt(Gl.maxTextureImageUnits) >= 10;
+        }catch(Throwable t){
+            unitsForIce = false;
+        }
         try{
             layer = new ShaderLayer(new GroundShader(this, ShaderMod.source("mshaders-ground.frag")), false){
                 // timed for the developer option "time of each step": the floor tiles of these kinds and the shader over them
@@ -140,14 +175,20 @@ public class FloorFx{
     /** Moves each kind into the shader layer or back, as the settings say; the floor is cached again only if something changed. */
     private void apply(){
         boolean on = Core.settings.getBool(ShaderMod.floorsOn, true), changed = false;
+        CacheLayer iceLayer = IceFx.layer();
         for(Kind kind : kinds){
-            boolean want = on && Core.settings.getInt(kind.setting, 100) > 0;
+            boolean want = kind.ice ? iceMerged() && Core.settings.getBool(ShaderMod.iceOn, true) : on && Core.settings.getInt(kind.setting, 100) > 0;
             if(want == kind.applied) continue;
             kind.applied = want;
             changed = true;
             for(Block floor : kind.floors){
-                // leave it alone if another mod has put the floor into a layer of its own
-                if(floor.cacheLayer == layer || floor.cacheLayer == CacheLayer.normal) floor.cacheLayer = want ? layer : CacheLayer.normal;
+                // leave it alone if another mod has put the floor into a layer of its own (the ice's own layer is ours to
+                // take it from: IceFx gives it up in the same frame, in whichever order the two run)
+                if(want){
+                    if(floor.cacheLayer == CacheLayer.normal || (iceLayer != null && floor.cacheLayer == iceLayer)) floor.cacheLayer = layer;
+                }else if(floor.cacheLayer == layer){
+                    floor.cacheLayer = CacheLayer.normal;
+                }
             }
         }
         if(changed && ShaderMod.inWorld()) Vars.renderer.blocks.floor.reload();
@@ -163,7 +204,7 @@ public class FloorFx{
             y = at & 0xffff;
         }
         // row 0 of the pixmap is v = 0 of the texture, so tile y needs no flipping
-        return ((id >= 0 && id < kindOf.length ? kindOf[id] * 32 : 0) | x >> 8) << 24 | (x & 0xff) << 16 | (y >> 8) << 8 | (y & 0xff);
+        return ((id >= 0 && id < kindOf.length ? kindOf[id] * 16 : 0) | x >> 8) << 24 | (x & 0xff) << 16 | (y >> 8) << 8 | (y & 0xff);
     }
 
     /**
@@ -199,7 +240,7 @@ public class FloorFx{
                     oreSize = region.width;
                 }
                 int x = Math.round(Math.min(region.u, region.u2) * region.texture.width), y = Math.round(Math.min(region.v, region.v2) * region.texture.height);
-                fits = region.texture == oreSheet && region.width == oreSize && x < 8192 && y < 65536 && x + y > 0;
+                fits = region.texture == oreSheet && region.width == oreSize && x < 4096 && y < 65536 && x + y > 0;
                 at[i] = x << 16 | y;
             }
             if(fits) oreAt[block.id] = at;
@@ -308,6 +349,13 @@ public class FloorFx{
             if(hasUniform("u_relief")) setUniformf("u_relief", ShaderMod.percent(ShaderMod.floorRelief, 100));
             if(hasUniform("u_sunDir")) setUniformf("u_sunDir", ShaderMod.sunX(), ShaderMod.sunY());
             Skies.applyGround(this);
+            // the ice, when it is one of the kinds: its strength and the mirror pictures (units 8 and 9; as IceFx does)
+            boolean ice = false;
+            for(Kind kind : owner.kinds) if(kind.ice) ice = kind.applied;
+            boolean mirror = ice && owner.scene != null && Core.settings.getBool(ShaderMod.reflectOn, true) && owner.scene.bindReflection(this, 8, 9);
+            Gl.activeTexture(Gl.texture0);
+            if(hasUniform("u_ice")) setUniformf("u_ice", ice ? ShaderMod.percent(ShaderMod.iceStrength, 100) : 0f);
+            if(hasUniform("u_reflect")) setUniformf("u_reflect", mirror ? ShaderMod.percent(ShaderMod.reflectStrength, 100) : 0f);
         }
     }
 }

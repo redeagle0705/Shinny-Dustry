@@ -333,14 +333,19 @@ public class Scene{
      * @return false if there is nothing to reflect this frame
      */
     public boolean bindReflection(Shader shader){
+        return bindReflection(shader, 2, 3);
+    }
+
+    /** The same, on the texture units given (the ground's shader has 2 and 3 in use); leaves the last of them active. */
+    public boolean bindReflection(Shader shader, int mirrorUnit, int glowUnit){
         Texture mirror = reflection();
         if(mirror == null || !shader.hasUniform("u_objects")) return false;
         Texture glowing = reflectionGlow();
-        if(glowing != null) glowing.bind(3);
-        set(shader, "u_glow", 3);
+        if(glowing != null) glowing.bind(glowUnit);
+        set(shader, "u_glow", glowUnit);
         set(shader, "u_glowing", glowing != null ? 1f : 0f);
-        mirror.bind(2);
-        set(shader, "u_objects", 2);
+        mirror.bind(mirrorUnit);
+        set(shader, "u_objects", mirrorUnit);
         if(shader.hasUniform("u_objcam")) shader.setUniformf("u_objcam", objectsCam[0], objectsCam[1], objectsCam[2], objectsCam[3]);
         if(shader.hasUniform("u_mirrorDir")) shader.setUniformf("u_mirrorDir", ShaderMod.sunX(), ShaderMod.sunY());
         return true;

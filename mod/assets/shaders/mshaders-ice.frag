@@ -69,12 +69,12 @@ vec4 tileBytes(vec2 world){
 }
 
 bool hasOre(vec4 bytes){
-    return mod(bytes.r, 32.0) + bytes.g + bytes.b + bytes.a > 0.5;
+    return mod(bytes.r, 16.0) + bytes.g + bytes.b + bytes.a > 0.5;
 }
 
 float oreOn(vec2 world, vec4 bytes){
     if(!hasOre(bytes)) return 0.0;
-    vec2 corner = vec2(mod(bytes.r, 32.0) * 256.0 + bytes.g, bytes.b * 256.0 + bytes.a);
+    vec2 corner = vec2(mod(bytes.r, 16.0) * 256.0 + bytes.g, bytes.b * 256.0 + bytes.a);
     vec2 f = fract((world + 4.0) / 8.0);
     return smoothstep(0.5, 0.9, texture2D(u_ores, (corner + vec2(f.x, 1.0 - f.y) * u_oreSize) / u_sheet).a);
 }

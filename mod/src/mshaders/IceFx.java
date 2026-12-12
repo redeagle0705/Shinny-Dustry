@@ -19,6 +19,7 @@ import mindustry.world.*;
  * game draws them exactly as before.
  */
 public class IceFx{
+    private static IceFx current;
     private ShaderLayer layer;
     private Block[] floors;
     private boolean applied;
@@ -27,7 +28,18 @@ public class IceFx{
         return layer != null;
     }
 
+    /** The ice's own layer (null when there is none). */
+    static CacheLayer layer(){
+        return current == null ? null : current.layer;
+    }
+
+    /** Whether the ice floors belong in this layer: switched on, and not drawn with the ground (FloorFx.iceMerged). */
+    private static boolean wanted(){
+        return Core.settings.getBool(ShaderMod.iceOn, true) && !FloorFx.iceMerged();
+    }
+
     public void init(Scene scene){
+        current = this;
         try{
             layer = new ShaderLayer(new IceShader(scene), false){
                 // timed for the developer option "time of each step"
@@ -51,9 +63,9 @@ public class IceFx{
         // ice-snow is left out on purpose: it is snow with lumps of ice, and gloss over snow looks wrong
         floors = new Block[]{Blocks.ice, Blocks.redIce};
         CacheLayer.add(layer);
-        apply(Core.settings.getBool(ShaderMod.iceOn, true));
+        apply(wanted());
         Events.run(Trigger.preDraw, () -> {
-            boolean on = Core.settings.getBool(ShaderMod.iceOn, true);
+            boolean on = wanted();
             if(on != applied) apply(on);
         });
     }
@@ -61,9 +73,15 @@ public class IceFx{
     /** Moves the ice floors into the shader layer or back; the floor has to be cached again for that to show. */
     private void apply(boolean on){
         applied = on;
+        CacheLayer ground = FloorFx.layer();
         for(Block floor : floors){
-            // leave it alone if another mod has put the floor into a layer of its own
-            if(floor.cacheLayer == layer || floor.cacheLayer == CacheLayer.normal) floor.cacheLayer = on ? layer : CacheLayer.normal;
+            // leave it alone if another mod has put the floor into a layer of its own (the ground's layer is ours to take
+            // it from: FloorFx gives it up in the same frame, in whichever order the two run)
+            if(on){
+                if(floor.cacheLayer == CacheLayer.normal || (ground != null && floor.cacheLayer == ground)) floor.cacheLayer = layer;
+            }else if(floor.cacheLayer == layer){
+                floor.cacheLayer = CacheLayer.normal;
+            }
         }
         if(ShaderMod.inWorld()) Vars.renderer.blocks.floor.reload();
     }
