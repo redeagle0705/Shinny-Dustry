@@ -171,6 +171,7 @@ public class ShaderMod extends Mod{
         MenuWorld.init();
         LogoLight.init();
         Preview.init();
+        Mips.init();
         try{
             Log.info("[mshaders] explosion effects with a shock wave: @", Blasts.install());
             Log.info("[mshaders] big shots with a flash and a blast front: @", ShotFx.install());
@@ -288,6 +289,7 @@ public class ShaderMod extends Mod{
             f.slider(glassStrength, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
             f.check(orePeekOn, true);
             f.check(topPeekOn, true);
+            f.check(Mips.key, false);
 
             f.section("units");
             f.check(boostersOn, true);
