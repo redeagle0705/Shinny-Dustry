@@ -13,8 +13,10 @@ uniform vec2 u_world;          // map size in world units
 uniform float u_time;          // seconds
 
 uniform float u_light;         // light strength, 0 = off
+uniform float u_nightLamp;     // 1 = the light map is there only for the night grading (a dark map: the game lit the picture)
 uniform float u_gameLit;       // 1: the game drew its own lighting into the picture (a dark map)
 uniform float u_glint;         // glint strength, 0 = off
+uniform float u_guessShine;    // 1 = metal shine also on sprites with no normal map (faces guessed from tones); 0 = none (default)
 uniform float u_aimed;         // 1 when u_aim holds this frame's light directions
 uniform float u_band;          // strength of the drifting sun band, 0 = no band
 uniform float u_bandWave;      // 2 = sun through gaps in clouds, 1 = a winding band at random, 0 = straight bands one after another
@@ -696,6 +698,14 @@ void main(){    vec2 uv = v_texCoords;
             // Block sprites use three tones per material: light = faces turned to the upper right (and raised tops),
             // mid = flat, dark = faces turned away. Brightness minus the brightness around it therefore says which way
             // a face leans, whatever the material's own brightness is. Sprites have 4 texels per world unit.
+            // (red: the gloss of what the block is made of; green: how wet with rain it is; blue: how deep a puddle -
+            // Wetness.java)
+            vec4 kind = u_glossy > 0.5 ? texture2D(u_gloss, (floor((world + 4.0) / 8.0) + 0.5) * 8.0 / u_world) : vec4(0.5, 0.0, 0.0, 1.0);
+            float aByte = kind.a * 255.0;
+            bool wallEdge = aByte > 63.5 && aByte < 100.0;
+            // (alpha 128 .. 254: a turret or mass driver, whose head turns - running water and puddles laid out on the
+            // ground flickered over it as it did; they show only once it has kept still a while: not .. quite still)
+            float steady = aByte > 127.5 && aByte < 254.5 ? clamp((aByte - 128.0) / 126.0, 0.0, 1.0) : 1.0;
             vec2 px = 0.25 / u_resolution;
             float r = 6.0, k = 4.24;
             float around = (
@@ -725,7 +735,6 @@ void main(){    vec2 uv = v_texCoords;
             // metal: the highlight keeps most of the material's own colour
             // by what the block is made of: none of it on a matt block, twice as much on polished metal
             // (red: the gloss of what the block is made of; green: how wet with rain it is, Wetness.java)
-            vec4 kind = u_glossy > 0.5 ? texture2D(u_gloss, (floor((world + 4.0) / 8.0) + 0.5) * 8.0 / u_world) : vec4(0.5, 0.0, 0.0, 1.0);
             float much = u_glossy > 0.5 ? kind.r * 2.0 : 1.0;
             // A block wet with rain: a film of water lies on it, and water shines whatever is under it - as a half
             // polished block at the least, more so where the block is glossy itself. A little darker, as a wet thing is.
@@ -741,13 +750,8 @@ void main(){    vec2 uv = v_texCoords;
             // slope is not guessed from the tones: a band along the open sides leans outwards - the bevel such walls
             // are drawn with - and the rest is flat ("the inside of these joined walls is all flat"), so the rain runs
             // off the edge and stands on the flat.
-            float aByte = kind.a * 255.0;
-            bool wallEdge = aByte > 63.5 && aByte < 100.0;
             vec2 bevel = wallEdge ? wallTilt(world) : vec2(0.0);
             float slope = wallEdge ? min(length(bevel), 1.0) : max(lit, away);
-            // (alpha 128 .. 254: a turret or mass driver, whose head turns - running water and puddles laid out on the
-            // ground flickered over it as it did; they show only once it has kept still a while: not .. quite still)
-            float steady = aByte > 127.5 && aByte < 254.5 ? clamp((aByte - 128.0) / 126.0, 0.0, 1.0) : 1.0;
             if(wet > 0.02 && u_rain > 0.01 && steady > 0.01){
                 float run = restingBeads(world) * 0.8;
                 if(wallEdge){
@@ -793,7 +797,9 @@ void main(){    vec2 uv = v_texCoords;
             float puddle = kind.b * solid > 0.02 && steady > 0.01 ? puddleAt(world, kind.b) * (1.0 - slope) * solid * steady : 0.0;
             much = mix(much, 2.0, puddle);
             color *= 1.0 - 0.10 * puddle;
-            shine *= block * u_glint * much;
+            // (only where faces are drawn in a map, by default: guessed from the tones, it lit white blots on the robot
+            // arms and other sprites with no map - the maker: "leave the metal feel out on sprites with no normal map")
+            shine *= block * u_glint * much * u_guessShine;
             // Polished metal mirrors the sky: the streak that slides over the blocks with a normal map when the camera
             // moves (mshaders-shape.frag) lies over these too - fainter, because here the faces are only guessed.
             float gloss = much * 0.5, mirror = gloss * sqrt(gloss);
@@ -801,7 +807,7 @@ void main(){    vec2 uv = v_texCoords;
                 vec2 eye = u_campos + u_resolution * 0.5;
                 float along = dot(world - eye * 0.35 + baked * (lit - away) * 6.0, u_sunDir) / 21.0;
                 float sky = pow(0.5 + 0.5 * sin(along * 6.2832), mix(3.0, 12.0, gloss));
-                color += color * (sky * 0.13 * mirror * u_day * block * u_glint);
+                color += color * (sky * 0.13 * mirror * u_day * block * u_glint * u_guessShine);
                 // a puddle is a mirror lying flat: the sky shows in it clearly, more so the deeper it is
                 if(puddle > 0.01) color += (color * 0.5 + vec3(0.10, 0.12, 0.15)) * sky * puddle * kind.b * 0.55 * u_day;
             }
@@ -971,7 +977,7 @@ void main(){    vec2 uv = v_texCoords;
         // the light that falls here, in its own colour (it is added to the moonlit world: a pool of light that fades
         // out, not a hole of daylight - at first it gave back the whole day inside a sharp circle)
         vec3 lamp = vec3(0.0);
-        if(u_light > 0.001) lamp = vec3(1.0) - exp(-texture2D(u_lightmap, uv).rgb * 1.4);
+        if(u_light > 0.001 || u_nightLamp > 0.5) lamp = vec3(1.0) - exp(-texture2D(u_lightmap, uv).rgb * 1.4);
         // Shots, beams, explosions shine by themselves: their own colour, not the moon's (the maker: "the bullets' light
         // turning to night light at night is odd"). What the shot and effect layers added this frame is taken off, the
         // rest graded to moonlight, and the light put back as it was - not the whole pixel spared, which left a patch
@@ -1030,7 +1036,8 @@ void main(){    vec2 uv = v_texCoords;
         glow *= smoothstep(0.03, 0.20, max(lamp.r, max(lamp.g, lamp.b)));
         moon = mix(moon, color * 0.85, glow * 0.6);
         // (a little less colour in what the light falls on: cold light on grass came out neon green)
-        vec3 night = moon + mix(vec3(g), color, 0.7) * lamp * 1.0;
+        // (on a dark map the game has put the lamps' light in already: not again)
+        vec3 night = moon + mix(vec3(g), color, 0.7) * lamp * (1.0 - u_nightLamp);
         color = mix(color, min(night, max(color, moon)), clamp(u_night.x, 0.0, 1.0)) + shine;
         color = mix(color, before, whole);
     }

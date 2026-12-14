@@ -34,6 +34,9 @@ public class ShaderMod extends Mod{
     lightningMode = "mshaders-lightning", lightningFlash = "mshaders-lightning-flash", burnMode = "mshaders-burning",
     coresOn = "mshaders-cores", vaporOn = "mshaders-vapor", vaporStrength = "mshaders-vapor-strength",
     shotsOn = "mshaders-shots", shotsFlash = "mshaders-shots-flash", shotsGlow = "mshaders-shots-glow", shotsWave = "mshaders-shots-wave", shotsCharge = "mshaders-shots-charge", interceptsOn = "mshaders-intercepts", healsOn = "mshaders-heals", buildsOn = "mshaders-builds", constructOn = ConstructFx.setting, assembleOn = Assembly.setting,
+    // how factories and reconstructors build units: 0 the game's own look, 1 a printer (PrintGantry), 2 robot arms
+    // (FactoryAssembly, ReconAssembly) - the maker, after "looks cool but doesn't fit the game": selectable, the printer first
+    unitsLook = "mshaders-units-look",
     blastsOn = "mshaders-blasts", blastsShock = "mshaders-blasts-shock", blastsFlash = "mshaders-blasts-flash", blastsScorch = "mshaders-blasts-scorch", blastsScorchTime = "mshaders-blasts-scorch-time", blastsDust = "mshaders-blasts-dust", blastsBounce = "mshaders-blasts-bounce", sunAngle = "mshaders-sun-angle",
     lightsOn = "mshaders-lights", lightsStrength = "mshaders-lights-strength", darkDepth = "mshaders-dark-depth", lightsColor = "mshaders-lights-color", lightsMoving = "mshaders-lights-moving", lightsMax = "mshaders-lights-max", lightsDetail = "mshaders-lights-detail", lightsAir = "mshaders-lights-air", lampHeight = "mshaders-lamp-height", lightsShots = "mshaders-lights-shots", shotShadows = "mshaders-shot-shadows", lightsGround = "mshaders-lights-ground", lightsUnits = "mshaders-lights-units", lightsUnitsDepth = "mshaders-lights-units-depth", lightsCluster = "mshaders-lights-cluster",
     // found, not listed: the slider appears once a thorium reactor has blown up in view (LightTap.reactorBoost)
@@ -85,6 +88,9 @@ public class ShaderMod extends Mod{
     public void init(){
         if(Vars.headless) return;
 
+        // (before the units' look had a setting of its own, the pieces switch turned the robot arms off too: one who
+        // had it off keeps the game's look rather than getting the printer)
+        if(!Core.settings.has(unitsLook) && Core.settings.has(assembleOn) && !Core.settings.getBool(assembleOn, true)) Core.settings.put(unitsLook, 0);
         Core.settings.defaults(
             liquidsOn, true, liquidsStrength, 100,
             waterOn, true, waterWave, 100, waterSparkle, 100, waterFoam, 100,
@@ -103,7 +109,7 @@ public class ShaderMod extends Mod{
             lightningMode, 1, lightningFlash, 100, burnMode, 1,
             fireOn, true, menuWorldOn, true, menuOwnSectors, true,
             coresOn, true, vaporOn, true, vaporStrength, 100,
-            shotsOn, true, shotsFlash, 100, shotsGlow, 100, shotsWave, 100, shotsCharge, 100, interceptsOn, true, healsOn, true, buildsOn, true, constructOn, true, assembleOn, true,
+            shotsOn, true, shotsFlash, 100, shotsGlow, 100, shotsWave, 100, shotsCharge, 100, interceptsOn, true, healsOn, true, buildsOn, true, constructOn, true, assembleOn, true, unitsLook, 1,
             blastsOn, true, blastsShock, 100, blastsFlash, 100, blastsScorch, 100, blastsScorchTime, 5, blastsDust, 100, blastsBounce, true,
             motionOn, false, motionFast, true, motionStrength, 100,
             glassOn, true, glassStrength, 100,
@@ -306,6 +312,7 @@ public class ShaderMod extends Mod{
             f.check(buildsOn, true);
             f.check(constructOn, true);
             f.check(assembleOn, true);
+            f.slider(unitsLook, 1, 0, 2, 1, i -> Core.bundle.get("mshaders.units-look." + i));
             f.check(vaporOn, true);
             f.slider(vaporStrength, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
 

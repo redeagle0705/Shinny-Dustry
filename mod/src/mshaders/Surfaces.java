@@ -147,6 +147,15 @@ public class Surfaces{
     }
     /** Caught for the picture of the buildings, and for the picture of the heads (drawHeads; kept until the next frame). */
     private final Seq<Shot> shots = new Seq<>(), headShots = new Seq<>(), spare = new Seq<>();
+    /** Copies of the maps the game draws over the robot arms (a factory's top, blockOver + 0.1): laid again after the
+     * arms are wiped out (layOverArms), as the wipe took them too - an arm-shaped flat patch on the top's beams (the
+     * maker: "it still shows"). */
+    private final Seq<Shot> overArms = new Seq<>();
+    /** The unit being made in a factory or reconstructor, in its shape (its blueprint, the parts put on it - with or
+     * without a map of their own): the building's map is wiped there (eraseUnits), so the unit is not shaded with the
+     * relief of the floor under it (the maker: "the building's normal map is laid over the unit being made"). */
+    private final Seq<Shot> unitCovers = new Seq<>();
+    private long coverFrame = -1;
     /** The one the game's frame uses (Scene's): Assembly notes the pieces of construction sites here. */
     static Surfaces live;
     /**
@@ -232,6 +241,7 @@ public class Surfaces{
 
     public void init(){
         live = this;
+        Events.run(mindustry.game.EventType.Trigger.draw, this::drawMapCheck);
         try{
             load();
         }catch(Throwable t){
@@ -632,12 +642,38 @@ public class Surfaces{
             gloss.dispose();
             glossMaps++;
         }
+        map = fitted(map, sprite);
         index = maps.size;
         maps.add(map);
         known.put(key, index);
         found[kind]++;
         return index;
     }
+
+    /**
+     * The map on a canvas as large as the game's own sprite, in its middle. The map is drawn over the sprite at the
+     * sprite's size; when packing, the game outlines a turret's head and, where the drawing reaches the edge, makes the
+     * picture larger by the outline on every side (fuse: 96 -> 104). The map, drawn to the original 96, was then
+     * stretched over 104: its pattern a few pixels off the sprite's, more the further from the middle, and the outline
+     * covered unevenly (the maker, looking at the sprite in red and its map in green: "look at the fuse - the outline is
+     * thick in one place and thin in another").
+     */
+    private static Pixmap fitted(Pixmap map, String sprite){
+        if(sprite == null) return map;
+        TextureRegion r = Core.atlas.find(sprite);
+        if(r == null || !r.found()) return map;
+        int w = r.width, h = r.height;
+        if(w < map.width || h < map.height || (w == map.width && h == map.height)) return map;
+        Pixmap out = new Pixmap(w, h);
+        out.fill(0);
+        out.draw(map, (w - map.width) / 2, (h - map.height) / 2);
+        map.dispose();
+        resized++;
+        return out;
+    }
+
+    /** How many maps were put on a larger canvas to match their sprite (fitted). */
+    private static int resized;
 
     /**
      * The sprites of a unit that can have a picture: body, leg and hip (two-legged units; the leg is also the upper part
@@ -753,7 +789,7 @@ public class Surfaces{
         atlas = new Texture(all);
         applyFilter();
         all.dispose();
-        Log.info("[mshaders] @ map(s) in a texture of @x@ (rows up to @ wide)", maps.size, shelf.width, shelf.height, Shelf.limit());
+        Log.info("[mshaders] @ map(s) (@ set in the middle of a larger sprite) in a texture of @x@ (rows up to @ wide)", maps.size, resized, shelf.width, shelf.height, Shelf.limit());
         for(int i = 0; i < maps.size; i++){
             regions[i] = new TextureRegion(atlas, shelf.x[i] + rim, shelf.y[i] + rim, maps.get(i).width, maps.get(i).height);
             maps.get(i).dispose();
@@ -1350,6 +1386,8 @@ public class Surfaces{
         java.util.Arrays.fill(mapped, false);
         for(Block b : layers.keys()) if(b.id < mapped.length) mapped[b.id] = true;
         int drawn = 0;
+        // (test: every building in the margin, as before)
+        boolean clip = !Core.settings.getBool("mshaders-test-noclip", false);
         for(int x = x0; x <= x1; x++){
             for(int y = y0; y <= y1; y++){
                 Tile tile = Vars.world.tile(x, y);
@@ -1357,6 +1395,12 @@ public class Surfaces{
                 if(build == null || build.tile != tile || build.block.id >= mapped.length || !mapped[build.block.id]) continue;
                 // the same rule the game draws buildings by (BlockRenderer.drawBlocks): nothing that the fog of war hides
                 if(build.inFogTo(Vars.player.team()) && !build.wasVisible) continue;
+                // and, as the game does, nothing whose drawing reaches nowhere into the view (Block.clipSize): the margin
+                // above only finds the large ones, it is not a reason to draw every building in it once more
+                if(clip && !(Math.abs(build.x - Core.camera.position.x) < hw + build.block.clipSize / 2f && Math.abs(build.y - Core.camera.position.y) < hh + build.block.clipSize / 2f)){
+                    clipped++;
+                    continue;
+                }
                 if(capture(build, true)) drawn++;
                 if(build instanceof Conveyor.ConveyorBuild belt && belt.len > 0) carrying.add(belt);
             }
@@ -1366,6 +1410,9 @@ public class Surfaces{
         Draw.color();
         return drawn;
     }
+
+    /** (test) buildings near the view left out because their drawing does not reach into it (draw) */
+    public static int clipped;
 
     /** The kind of map that wins where a sprite has both (the "prefer height maps" setting). */
     private int first;
@@ -1443,7 +1490,10 @@ public class Surfaces{
         if(telling != null) telling.append(' ').append(named.name).append(catching.containsKey(named.name) ? "*" : "").append('@').append(Strings.autoFixed(z, 2))
             .append(blend != null && blend != Blending.normal ? "+blend" : "").append((Float.floatToRawIntBits(colour) >>> 24 & 0xff) < 128 ? "+faint" : "");
         TextureRegion[] pair = catching.get(named.name);
-        if(pair == null) return;
+        if(pair == null){
+            coverMade(named, x, y, originX, originY, width, height, rotation, z, blend);
+            return;
+        }
         // laid on as light (glow, heat: another blending) or see-through (a shadow, the fading second copy of a spinning
         // sprite): not the surface
         if(blend != null && blend != Blending.normal) return;
@@ -1467,6 +1517,62 @@ public class Surfaces{
         shot.z = z;
         shot.shine = shine;
         into.add(shot);
+        if(into == below && z > Layer.blockOver + 0.06f && z < Layer.blockOver + 0.5f){
+            Shot copy = spare.isEmpty() ? new Shot() : spare.pop();
+            copy.map = map;
+            copy.x = x;
+            copy.y = y;
+            copy.originX = originX;
+            copy.originY = originY;
+            copy.width = width;
+            copy.height = height;
+            copy.degrees = rotation;
+            copy.z = z;
+            copy.shine = shine;
+            overArms.add(copy);
+        }
+        // (test: mshaders-test-mapcheck - the sprite and its map side by side, drawn over the next frame)
+        if(mapCheck && (!Core.settings.getBool("mshaders-test-mapcheckheads", false) || into == headShots)){
+            checks.add(new Object[]{region, map});
+            checkArgs.add(x, y, originX, originY);
+            checkArgs.add(width, height, rotation);
+        }
+    }
+
+    /** Test view (mshaders-test-mapcheck): every sprite that got a map, as the game drew it in red, its map in green. */
+    private boolean mapCheck;
+    private final Seq<Object[]> checks = new Seq<>();
+    private final FloatSeq checkArgs = new FloatSeq();
+
+    private void drawMapCheck(){
+        boolean was = mapCheck;
+        mapCheck = Core.settings.getBool("mshaders-test-mapcheck", false);
+        if(was && checks.size > 0){
+            float z = Draw.z();
+            Draw.z(Layer.max - 2f);
+            Draw.color(0f, 0f, 0f, 0.85f);
+            Fill.rect(Core.camera.position.x, Core.camera.position.y, Core.camera.width, Core.camera.height);
+            Draw.z(Layer.max - 1f);
+            // red: the sprite; green over it, half see-through: its map. Red alone = sprite with no map there, dark
+            // green = map with no sprite, olive = both
+            for(int pass = 0; pass < 2; pass++){
+                Draw.z(Layer.max - 1f + pass * 0.5f);
+                Draw.color();
+                Draw.mixcol(pass == 0 ? Color.red : Color.green, 1f);
+                for(int i = 0; i < checks.size; i++){
+                    float[] a = checkArgs.items;
+                    int o = i * 7;
+                    TextureRegion r = (TextureRegion)checks.get(i)[pass];
+                    Draw.alpha(pass == 0 ? 1f : 0.5f);
+                    Draw.rect(r, a[o] + a[o + 4] / 2f, a[o + 1] + a[o + 5] / 2f, a[o + 4], a[o + 5], a[o + 2], a[o + 3], a[o + 6]);
+                }
+            }
+            Draw.mixcol();
+            Draw.color();
+            Draw.z(z);
+        }
+        checks.clear();
+        checkArgs.clear();
     }
 
     /** The maps of those sprites, in the order of their layers as the game sorts them, each where its sprite was. */
@@ -1636,6 +1742,96 @@ public class Surfaces{
         armLines.add(width);
     }
 
+    /** Lays the maps of what is drawn over the arms again (after eraseArms), and lets them go; call every frame. */
+    public void layOverArms(boolean wiped){
+        // (test: mshaders-test-nooverarms - leave them wiped, as before)
+        if(wiped && overArms.size > 0 && !Core.settings.getBool("mshaders-test-nooverarms", false)){
+            lay(overArms);
+            Draw.color();
+        }
+        recycle(overArms);
+    }
+
+    private Shot coverShot(){
+        long frame = Core.graphics.getFrameId();
+        if(coverFrame != frame){
+            recycle(unitCovers);
+            coverFrame = frame;
+        }
+        if(unitCovers.size > 4096) return null;
+        Shot s = spare.isEmpty() ? new Shot() : spare.pop();
+        unitCovers.add(s);
+        return s;
+    }
+
+    /** The unit a factory or reconstructor is making now, or null. */
+    static UnitType madeBy(Building b){
+        if(b instanceof UnitFactory.UnitFactoryBuild fb){
+            var plans = ((UnitFactory)fb.block).plans;
+            return fb.currentPlan >= 0 && fb.currentPlan < plans.size ? plans.get(fb.currentPlan).unit : null;
+        }
+        if(b instanceof Reconstructor.ReconstructorBuild rb && rb.payload != null && rb.payload.unit != null) return rb.upgrade(rb.payload.unit.type);
+        return null;
+    }
+
+    /** caught(): the game's blueprint of the unit a factory is making (Drawf.construct, at Layer.blockOver), noted as a cover. */
+    private void coverMade(TextureAtlas.AtlasRegion region, float x, float y, float originX, float originY, float width, float height, float rotation, float z, Blending blend){
+        if(catchingBuild == null || (blend != null && blend != Blending.normal) || Math.abs(z - Layer.blockOver) > 0.02f) return;
+        UnitType made = madeBy(catchingBuild);
+        if(made == null || !(region == made.fullIcon || (made.fullIcon instanceof TextureAtlas.AtlasRegion full && region.name.equals(full.name)))) return;
+        Shot s = coverShot();
+        if(s == null) return;
+        s.map = region;
+        s.x = x;
+        s.y = y;
+        s.originX = originX;
+        s.originY = originY;
+        s.width = width;
+        s.height = height;
+        s.degrees = rotation;
+        s.z = z;
+        s.shine = 0f;
+    }
+
+    /** The part [a0,a1] x [b0,b1] of a unit's sprite drawn as unitPiece() takes it (FactoryAssembly, ReconAssembly), noted as a cover. */
+    void coverPart(TextureRegion sprite, float a0, float b0, float a1, float b1, float cx, float cy, float w, float h, float rot){
+        if(sprite == null || sprite.texture == null) return;
+        if((Float.floatToRawIntBits(Draw.getColorPacked()) >>> 24 & 0xff) < 128 || Draw.getBlend() != Blending.normal) return;
+        Shot s = coverShot();
+        if(s == null) return;
+        float du = sprite.u2 - sprite.u, dv = sprite.v2 - sprite.v;
+        s.cut.texture = sprite.texture;
+        s.cut.u = sprite.u + du * a0;
+        s.cut.u2 = sprite.u + du * a1;
+        s.cut.v = sprite.v2 - dv * b1;
+        s.cut.v2 = sprite.v2 - dv * b0;
+        s.map = s.cut;
+        s.x = cx - w / 2f;
+        s.y = cy - h / 2f;
+        s.originX = w / 2f;
+        s.originY = h / 2f;
+        s.width = w;
+        s.height = h;
+        s.degrees = rot;
+        s.z = Draw.z();
+        s.shine = 0f;
+    }
+
+    /** Wipes the building's map in the shape of the units being made (to be called with a blend that takes away as much
+     * as the sprite covers, and the plain shader). */
+    public int eraseUnits(){
+        int n = coverFrame == Core.graphics.getFrameId() && !Core.settings.getBool("mshaders-test-nounitcover", false) ? unitCovers.size : 0;
+        if(n > 0){
+            Draw.color();
+            for(int i = 0; i < n; i++){
+                Shot s = unitCovers.get(i);
+                Draw.rect(s.map, s.x + s.width / 2f, s.y + s.height / 2f, s.width, s.height, s.originX, s.originY, s.degrees);
+            }
+        }
+        recycle(unitCovers);
+        return n;
+    }
+
     /** Wipes the arms' strokes (to be called with a blend that clears what it covers). */
     public int eraseArms(){
         int n = armLines.size / 5;
@@ -1703,6 +1899,7 @@ public class Surfaces{
      * of its unit's map, if it has one, as a site's piece.
      */
     void unitPiece(TextureRegion sprite, float a0, float b0, float a1, float b1, float cx, float cy, float w, float h, float rot){
+        coverPart(sprite, a0, b0, a1, b1, cx, cy, w, h, rot);
         if(!(sprite instanceof TextureAtlas.AtlasRegion named) || named.name == null) return;
         TextureRegion[] pair = unitNamed.get(named.name);
         // test profile only: which unit parts being put together have a map, once each, to the log

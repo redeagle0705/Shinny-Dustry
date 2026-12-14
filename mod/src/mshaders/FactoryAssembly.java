@@ -114,8 +114,25 @@ public class FactoryAssembly{
         }
     }
 
+    /** How units are built now (ShaderMod.unitsLook): 0 the game's own look (also with the construction print off), 1
+     * the printer (PrintGantry: "like a printer, a long bar passes over and makes it"), 2 the robot arms. */
+    static int look(){
+        return ConstructFx.unitsActive() ? Mathf.clamp(Core.settings.getInt(ShaderMod.unitsLook, 1), 0, 2) : 0;
+    }
+
+    /** Any of the mod's looks: the game's weld line hidden, its print only a blueprint, Factories' sweep left out. */
     static boolean on(){
-        return Core.settings.getBool(Assembly.setting, true) && ConstructFx.unitsActive();
+        return look() != 0;
+    }
+
+    /** The robot arms (this class and ReconAssembly's swap). */
+    static boolean arms(){
+        return look() == 2;
+    }
+
+    /** The printer's bar (PrintGantry). */
+    static boolean printer(){
+        return look() == 1;
     }
 
     /** Sprites and outlines of these pieces in the order the game draws them: piece index * 2 (+ 1 for its outline). */
@@ -353,6 +370,15 @@ public class FactoryAssembly{
             if(outs.size > 0) outs.clear();
             return;
         }
+        // (the look switched mid-build: each site laid out again for it - pieces the arms had brought in would
+        // otherwise all come in at once, or a printer's state be taken for the arms')
+        int now = look();
+        if(now != lastLook){
+            lastLook = now;
+            states.clear();
+            hands.clear();
+        }
+        printing = now == 1;
         frame++;
         float z = Draw.z();
         float cx = Core.camera.position.x, cy = Core.camera.position.y, hw = Core.camera.width / 2f + 64f, hh = Core.camera.height / 2f + 64f;
@@ -370,11 +396,16 @@ public class FactoryAssembly{
                 states.put(fb.id, st);
             }
             st.seen = frame;
-            st.step(fb.fraction());
             st.rot = fb.rotdeg() - 90f;
             framed.add(type.fullIcon);
             Draw.z(Layer.blockOver + 0.05f);
-            drawSite(st);
+            if(printing){
+                // (the printer needs no pieces brought in: the bar prints them all as it passes)
+                PrintGantry.factory(st, fb.fraction());
+            }else{
+                st.step(fb.fraction());
+                drawSite(st);
+            }
         });
         var keys = states.keys();
         IntSeq gone = null;
@@ -391,6 +422,9 @@ public class FactoryAssembly{
     }
 
     static float shift;
+    /** the look the sites were laid out for, and whether this frame's is the printer */
+    static int lastLook = -1;
+    static boolean printing;
 
     private static void drawSite(State st){
         shift = Core.settings.getInt("mshaders-test-assemblyshift", 0);
@@ -561,7 +595,62 @@ public class FactoryAssembly{
 
     /** How far the print line is past y (the unit's frame): 0 not reached, 1 done (always 1 without a line). */
     static float shown(float y){
-        return Float.isNaN(legLine) ? 1f : Mathf.clamp((legLine - y) / legFade);
+        if(Float.isNaN(legLine)) return 1f;
+        // (legAbove: the old unit's legs in a printer, the other way - there until the bar comes to them, gone under it)
+        float s = Mathf.clamp((legLine - y) / legFade);
+        return legAbove ? 1f - s : s;
+    }
+
+    /** With legLine: the legs drawn are the old ones, above the printer's bar (PrintGantry); reset right after use. */
+    static boolean legAbove;
+
+    /** With legLine, the printer (PrintGantry): each leg cut at the line as the body is - the new one below it, the old
+     * one above (legAbove) - instead of switched whole at its lowest point (a reviewer: a folded leg popped in whole,
+     * sticking out above the bar ahead of the print; an old one vanished while most of it was still above the bar);
+     * the feet, joints switched by their middles; the base left to PrintGantry (cut as a body piece). Reset after use. */
+    static boolean legCrop;
+
+    /** the spider being drawn: its middle, turn and scale, to read a point back into its own frame (legCrop) */
+    static float spX, spY, spRot, spScale = 1f;
+    static final TextureRegion legCut = new TextureRegion();
+
+    /** World point (x, y) in the spider's own frame: how far up (towards its nose). */
+    static float frameY(float x, float y){
+        return (-(x - spX) * Mathf.sinDeg(spRot) + (y - spY) * Mathf.cosDeg(spRot)) / spScale;
+    }
+
+    /** The colour for a cut leg whose highest point is at top (the spider's frame): the new one warm until the line is
+     * past all of it, the old one as it is. */
+    static void legCropColour(float alpha, float top){
+        Draw.color(1f, 1f, 1f, alpha);
+        float s = legAbove ? 1f : Mathf.clamp((legLine - top) / legFade);
+        if(s < 1f) Draw.mixcol(legHot, 0.75f * (1f - s));
+        else Draw.mixcol();
+    }
+
+    /** A leg segment, region r from (x1, y1) to (x2, y2) as Lines.line draws it (its picture along the length), cut at
+     * legLine while legCrop; its normal map noted (the legs had none: the bay floor's showed through them). */
+    static void legSeg(TextureRegion r, float x1, float y1, float x2, float y2){
+        float t0 = 0f, t1 = 1f;
+        if(legCrop && !Float.isNaN(legLine)){
+            // (kept where s < 0: below the line for the new leg, above it for the old)
+            float sa = frameY(x1, y1) - legLine, sc = frameY(x2, y2) - legLine;
+            if(legAbove){
+                sa = -sa;
+                sc = -sc;
+            }
+            if(sa >= 0f && sc >= 0f) return;
+            if(sa > 0f) t0 = sa / (sa - sc);
+            else if(sc > 0f) t1 = sa / (sa - sc);
+        }
+        float ax = Mathf.lerp(x1, x2, t0), ay = Mathf.lerp(y1, y2, t0), bx = Mathf.lerp(x1, x2, t1), by = Mathf.lerp(y1, y2, t1);
+        float len = Mathf.dst(ax, ay, bx, by);
+        if(len < 0.01f) return;
+        legCut.set(r);
+        legCut.u = r.u + (r.u2 - r.u) * t0;
+        legCut.u2 = r.u + (r.u2 - r.u) * t1;
+        Lines.line(legCut, ax, ay, bx, by, false);
+        if(Surfaces.live != null) Surfaces.live.unitPiece(r, t0, 0f, t1, 1f, (ax + bx) / 2f, (ay + by) / 2f, len, Lines.getStroke(), Mathf.angle(bx - ax, by - ay));
     }
 
     /** The colour for a part shown that far: alpha, and the print's heat while it is new. */
@@ -574,8 +663,15 @@ public class FactoryAssembly{
     static void drawSpider(State st, int k, Piece p, float rot, float cx, float cy, float scale, float alpha, boolean folding){
         UnitType t = st.type;
         int n = p.hip.length / 2;
-        boolean go = p.link >= 0 && st.in[p.link];
+        // a new spider keeps its legs folded in the factory: it stands up once out (the maker: "spreading them in the
+        // factory looks odd"); only an old one being taken apart folds them in
+        boolean go = folding && p.link >= 0 && st.in[p.link];
         float since = go ? Time.time - st.since[p.link] : 0f;
+        boolean crop = legCrop && !Float.isNaN(legLine);
+        spX = cx;
+        spY = cy;
+        spRot = rot;
+        spScale = scale;
         for(int j = n - 1; j >= 0; j--){
             int i = j % 2 == 0 ? j / 2 : n - 1 - j / 2;
             int g = Math.min(i, n - 1 - i);
@@ -595,17 +691,20 @@ public class FactoryAssembly{
             ext.set(ft).sub(kn).inv().setLength(t.legExtension * scale);
             float land = go && !folding ? since - g * unfoldGap - unfoldTime : -1f;
             // (printed in: from its lowest point, folded as it lies)
-            float show = shown(Math.min(p.hip[i * 2 + 1], Math.min(p.foldFoot[i * 2 + 1], p.foldKnee[i * 2 + 1])) * scale);
+            // (cut at the line - legCrop -: the leg itself whole here, each bit of it cut or switched below)
+            float show = crop ? 1f : shown(Math.min(p.hip[i * 2 + 1], Math.min(p.foldFoot[i * 2 + 1], p.foldKnee[i * 2 + 1])) * scale);
             if(show <= 0f) continue;
-            if(found(t.footRegion)){
-                Draw.color(1f, 1f, 1f, alpha * show);
-                if(u > 0.5f || folding) Drawf.shadow(ft.x, ft.y, t.footRegion.width * t.footRegion.scl() * 1.5f * scale, alpha * show * (folding ? u : 1f));
-                legColour(alpha, show);
+            float footShow = crop ? shown(frameY(ft.x, ft.y)) : show;
+            if(found(t.footRegion) && footShow > 0f){
+                Draw.color(1f, 1f, 1f, alpha * footShow);
+                if(u > 0.5f || folding) Drawf.shadow(ft.x, ft.y, t.footRegion.width * t.footRegion.scl() * 1.5f * scale, alpha * footShow * (folding ? u : 1f));
+                legColour(alpha, footShow);
                 if(land >= 0f && land < 8f) Draw.mixcol(Color.white, 0.7f * (1f - land / 8f));
                 unitRect(t.footRegion, ft.x, ft.y, t.footRegion.width * Draw.scl * scale, t.footRegion.height * Draw.scl * scale, hp.angleTo(ft));
                 Draw.mixcol();
             }
-            legColour(alpha, show);
+            if(crop) legCropColour(alpha, Math.max(frameY(hp.x, hp.y), Math.max(frameY(kn.x, kn.y), frameY(ft.x, ft.y))));
+            else legColour(alpha, show);
             if(t.legBaseUnder){
                 legBase(t, flips, scale);
                 legTop(t, flips, scale);
@@ -613,7 +712,11 @@ public class FactoryAssembly{
                 legTop(t, flips, scale);
                 legBase(t, flips, scale);
             }
-            if(found(t.jointRegion)) unitRect(t.jointRegion, kn.x, kn.y, t.jointRegion.width * Draw.scl * scale, t.jointRegion.height * Draw.scl * scale, 0f);
+            float jointShow = crop ? shown(frameY(kn.x, kn.y)) : show;
+            if(found(t.jointRegion) && jointShow > 0f){
+                legColour(alpha, jointShow);
+                unitRect(t.jointRegion, kn.x, kn.y, t.jointRegion.width * Draw.scl * scale, t.jointRegion.height * Draw.scl * scale, 0f);
+            }
             Draw.mixcol();
             if(land >= 0f && land < seatTime + 6f) sparks(st, k * 16 + i, ft.x, ft.y, land / (seatTime + 6f), 2.5f * scale, Pal.accent);
         }
@@ -621,14 +724,16 @@ public class FactoryAssembly{
         if(found(t.baseJointRegion)){
             for(int j = n - 1; j >= 0; j--){
                 int i = j % 2 == 0 ? j / 2 : n - 1 - j / 2;
-                float show = shown((p.hip[i * 2 + 1] - t.baseJointRegion.height * Draw.scl / 2f) * scale);
+                // (cut at the line: by its middle, a small sprite - not shown whole above the bar ahead of the print)
+                float show = shown((p.hip[i * 2 + 1] - (crop ? 0f : t.baseJointRegion.height * Draw.scl / 2f)) * scale);
                 if(show <= 0f) continue;
                 legColour(alpha, show);
                 at(hp, p.hip, i, rot, cx, cy, scale);
                 unitRect(t.baseJointRegion, hp.x, hp.y, t.baseJointRegion.width * Draw.scl * scale, t.baseJointRegion.height * Draw.scl * scale, rot + 90f);
             }
         }
-        if(found(t.baseRegion)){
+        // (cut at the line: the base is PrintGantry's, printed or cut as a body piece)
+        if(found(t.baseRegion) && !crop){
             float show = shown(-t.baseRegion.height * Draw.scl * scale / 2f);
             if(show > 0f){
                 legColour(alpha, show);
@@ -641,12 +746,12 @@ public class FactoryAssembly{
 
     static void legTop(UnitType t, int flips, float scale){
         Lines.stroke(t.legRegion.height * t.legRegion.scl() * flips * scale);
-        Lines.line(t.legRegion, hp.x, hp.y, kn.x, kn.y, false);
+        legSeg(t.legRegion, hp.x, hp.y, kn.x, kn.y);
     }
 
     static void legBase(UnitType t, int flips, float scale){
         Lines.stroke(t.legBaseRegion.height * t.legRegion.scl() * flips * scale);
-        Lines.line(t.legBaseRegion, kn.x + ext.x, kn.y + ext.y, ft.x, ft.y, false);
+        legSeg(t.legBaseRegion, kn.x + ext.x, kn.y + ext.y, ft.x, ft.y);
     }
 
     static Vec2 at(Vec2 out, float[] xy, int i, float rot, float cx, float cy, float scale){
@@ -854,6 +959,9 @@ public class FactoryAssembly{
 
     /** the unit on the stand (the idle arms weld it), and whether its feet and body are on (an upgrade: the scan) */
     static State armsSt;
+    /** a reconstructor's upgrade before its print, and where it is: idle arms weld the old body then (null: the new one) */
+    static ReconAssembly.Swap idleOld;
+    static float idleOldP;
     static float armsWork = 1f;
     static boolean armsScan;
     static final float[] idleX = new float[4], idleY = new float[4], idleGlow = new float[4];
@@ -947,6 +1055,7 @@ public class FactoryAssembly{
         armSeg = planSeg;
         armBase = planBase;
         armsSt = st;
+        idleOld = null;
         armsScan = scanDone;
         armsOf = b;
         // the arms come up out of their hatches as the work starts (outs: how far out, per building)
@@ -1163,7 +1272,9 @@ public class FactoryAssembly{
      * piece that is on and set, within its reach, hopping on every so often, now and then a rest. Its torch's glow,
      * or < 0 for none (rest). */
     static float idleWeld(int j, Vec2 out){
-        State st = armsSt;
+        // (a reconstructor before its print: the old body, where it is not cut off - ReconAssembly sets idleOld)
+        var old = idleOld;
+        State st = old != null ? old.old : armsSt;
         if(st == null || armsOf == null || st.pieces.isEmpty() || armsWork < 0.05f || armsOut < jobOut) return -1f;
         float period = weldSpot * 1.3f;
         float t = Time.time + (armsOf.id * 53f) % (period * 64f) + j * period * 0.27f;
@@ -1179,10 +1290,17 @@ public class FactoryAssembly{
             int k = Math.min((int)(Mathf.randomSeed(ts) * st.pieces.size), st.pieces.size - 1);
             Piece p = st.pieces.get(k);
             if(p.kind >= 4 || p.region == null) continue;
-            boolean on = st.at[k] > 1.5f ? armsScan : st.in[k];
-            if(!on || st.since[k] + (p.kind == 2 ? slideTime : dropTime) + seatTime > Time.time) continue;
+            if(old != null){
+                // (its feet and body only: the weapons come off on their own turns)
+                if(p.kind > 1) continue;
+            }else{
+                boolean on = st.at[k] > 1.5f ? armsScan : st.in[k];
+                if(!on || st.since[k] + (p.kind == 2 ? slideTime : dropTime) + seatTime > Time.time) continue;
+            }
             float hw = p.region.width * Draw.scl * 0.3f, hh = p.region.height * Draw.scl * 0.3f;
-            idleP.set(p.x + Mathf.randomSeedRange(ts + 1L, hw), p.y + Mathf.randomSeedRange(ts + 2L, hh)).rotate(armsRot).add(armsCx, armsCy);
+            float ux = p.x + Mathf.randomSeedRange(ts + 1L, hw), uy = p.y + Mathf.randomSeedRange(ts + 2L, hh);
+            if(old != null && old.strippedAt(ux, uy, idleOldP)) continue;
+            idleP.set(ux, uy).rotate(armsRot).add(armsCx, armsCy);
             if(idleP.dst(idleM) > reach) continue;
             out.set(idleP);
             return armsWork * Mathf.clamp((ph - weldMove) / 4f) * Mathf.clamp((period - ph) / 6f);
@@ -1344,7 +1462,8 @@ public class FactoryAssembly{
      * are. Gone ones, and ones whose arms are all the way in, are dropped. */
     private static void drawRetracting(){
         if(outs.size == 0) return;
-        if(!on() || Vars.state.isMenu() && !MenuWorld.showing()){
+        // (switched to the printer: the arms gone at once rather than folding away over a bar)
+        if(!arms() || Vars.state.isMenu() && !MenuWorld.showing()){
             outs.clear();
             return;
         }
@@ -1374,6 +1493,7 @@ public class FactoryAssembly{
             armSeg = o.seg;
             armBase = o.base;
             armsSt = null;
+            idleOld = null;
             armsScan = false;
             armsOf = b;
             armsWork = 0f;

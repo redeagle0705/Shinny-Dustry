@@ -94,7 +94,8 @@ public class Factories{
             Draw.color(c);
             if(soft.found()) Draw.rect(soft, b.x, b.y, size * 1.3f, size * 1.3f);
             // with the assembly arms at work, they weld (FactoryAssembly): no line swept to and fro, no spot on it
-            // (the maker: "with the mechanical arms, take the light going back and forth away")
+            // (the maker: "with the mechanical arms, take the light going back and forth away"); the printer's bar
+            // (PrintGantry) does that job too - its head is the light going to and fro
             if(FactoryAssembly.on()){
                 if(lit) Vars.renderer.lights.add(b.x, b.y, size * 1.2f, Pal.accent, 0.2f * s);
                 continue;

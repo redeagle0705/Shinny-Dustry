@@ -79,7 +79,7 @@ public class Scene{
     private long beforeFrame = -10, glowFrame = -10, aimFrame = -10, lightFrame = -10;
     private boolean shapeAimed, shapeLit;
     private LightTap tap;
-    private boolean capturing, wantObjects, wantLight, wantGlint, wantShape, lightReady, aimReady, glintReady, shapeReady;
+    private boolean capturing, wantObjects, wantLight, wantGlint, wantShape, lightReady, nightLampReady, aimReady, glintReady, shapeReady;
     /** Motion blur (MotionBlur): wanted this frame; and the world picture the last step draws (smeared, or the scene's). */
     private boolean wantMotion;
     private final MotionBlur motion = new MotionBlur();
@@ -239,6 +239,8 @@ public class Scene{
     };
     /** Writes nothing at all: what is drawn with it leaves an empty place in the target. */
     private static final Blending eraseBlend = new Blending(Gl.zero, Gl.zero);
+    /** Takes away as much of what is there as the sprite drawn covers (Surfaces.eraseUnits). */
+    private static final Blending shapeEraseBlend = new Blending(Gl.zero, Gl.oneMinusSrcAlpha);
     /** Adds what is drawn, as it is (the colour already multiplied by its strength): the lights painted plain (paintPlain). */
     private static final Blending addBlend = new Blending(Gl.one, Gl.one, Gl.zero, Gl.one);
     private final Cons<Unit> unitMirror = this::mirrorUnit;
@@ -865,6 +867,8 @@ public class Scene{
 
     /** How many units got their shading in this frame (for the test report). */
     private int unitsShaded;
+    /** How many unit shapes the building maps were wiped in, the last frame (for the test report). */
+    private int unitCovers;
     /** True while the shading is laid on units (unitShapePass), not on buildings. */
     private boolean shapingUnits;
 
@@ -904,13 +908,27 @@ public class Scene{
         Draw.blend(coverBlend);
         Draw.shader(normalShader);
         if(wiped > 0) surfaces.redrawOver();
+        Draw.flush();
+        // the units being made in factories: the building's map wiped in their shape (their own maps go on with the pieces)
+        Draw.shader();
+        Draw.blend(shapeEraseBlend);
+        unitCovers = surfaces.eraseUnits();
+        boolean unitsWiped = unitCovers > 0;
+        Draw.flush();
+        Draw.blend(coverBlend);
+        Draw.shader(normalShader);
         surfaces.layPieces();
         Draw.flush();
         // the robot arms over construction sites: their pixels hold no map (FactoryAssembly.arm)
         Draw.shader();
         Draw.blend(eraseBlend);
-        if(surfaces.eraseArms() > 0) Draw.flush();
+        boolean armsWiped = surfaces.eraseArms() > 0;
+        if(armsWiped) Draw.flush();
         Draw.blend(coverBlend);
+        // ... and the factory tops over them laid back (the wipe took their maps as well)
+        Draw.shader(normalShader);
+        surfaces.layOverArms(armsWiped || unitsWiped);
+        Draw.flush();
         Draw.shader();
         Draw.blend(previous);
         Draw.sort(true);
@@ -1167,7 +1185,7 @@ public class Scene{
         // the light passes need the block mask and the recorded lights; the glint needs only the mask (it then has no moving lights)
         pickLightMask();
         boolean lit = (wantLight || wantGlint || wantShape) && lightMask != null && tap != null;
-        lightReady = aimReady = false;
+        lightReady = aimReady = nightLampReady = false;
         lightmapNow = light;
         glintReady = wantGlint && mask != null;
         shapeReady = wantShape && normalsFrame == Core.graphics.getFrameId();
@@ -1186,6 +1204,24 @@ public class Scene{
                 lightReady = true;
                 // what is in the air is above the blocks: no wall stands between it and a lamp (as on dark maps)
                 lightmapNow = liftAir(light, w, h, 0);
+                Blending.disabled.apply();
+            }else if(wantLight && takeover && Daytime.night() > 0.001f){
+                // a dark map at the mod's night (the campaign): the game has lit the picture itself, but the night
+                // grading still needs to know where lamps fall to take the moon's blue away there - without it the
+                // blue stayed under every lamp on the campaign (the maker: "the lamp taking the night colour away
+                // doesn't work in the campaign"). Only read for that: nothing is added on top (u_light stays 0).
+                // Lamps (LightBlock: illuminators) clear the blue fully; every other light a building gives - power
+                // nodes and lines, cores, smelters - only a little here (the maker: "every building makes orange light,
+                // so the whole map turns orange - lower the buildings' own glow, not the lamps"). Only for this map:
+                // the game's light picture (drawGameLighting) keeps them as they are. Always made anew, as the one the
+                // shadows may have made earlier in the frame has every light at full strength.
+                dimForNight(true);
+                lightPass(light, w, h, 0);
+                paintPlain(light, false);
+                paintGround(light, false);
+                nightLampReady = true;
+                lightmapNow = liftAir(light, w, h, 0);
+                dimForNight(false);
                 Blending.disabled.apply();
             }
             // only the glint reads it (mshaders-post.frag, mshaders-shape.frag). (It used to be made for the normal maps
@@ -1220,7 +1256,7 @@ public class Scene{
         if(report){
             // only while the test kit is running: lets it write into its report what really happened this frame
             System.setProperty("mshaders.status", "mask " + (mask != null) + ", lights recorded " + (tap == null ? -1 : tap.data.size / LightTap.stride) + (tap == null ? "" : ", unit lights grouped " + tap.mergedFrom + " into " + tap.mergedInto + " (base lights in view " + tap.mergeSeen + ", of units " + tap.mergeUnitsSeen + ", room " + tap.mergeRoom + ")")
-                + ", unit shapes " + unitShades.drawn() + ", shot lights as glow " + (tap == null ? 0 : tap.shotsPlain) + ", swarm " + swarm + ", clusters " + (clustered ? clusters.lightsIn + " into " + clusters.lightsOut + " (fading " + clusters.fading + ")" : "off") + ", bouncing waves " + WaveField.status() + ", big shots seen " + ShotFx.seenShots + " (charging frames " + ShotFx.seenCharges + ", by " + ShotFx.seenBy + ")" + ", units shaded by map " + unitsShaded + ", ground lights " + (tap == null ? -1 : tap.ground.size / LightTap.groundStride) + ", glow field " + glowField.ready() + " (last made in " + glowField.lastMillis + " ms)"
+                + ", unit shapes " + unitShades.drawn() + ", shot lights as glow " + (tap == null ? 0 : tap.shotsPlain) + ", swarm " + swarm + ", clusters " + (clustered ? clusters.lightsIn + " into " + clusters.lightsOut + " (fading " + clusters.fading + ")" : "off") + ", bouncing waves " + WaveField.status() + ", big shots seen " + ShotFx.seenShots + " (charging frames " + ShotFx.seenCharges + ", by " + ShotFx.seenBy + ")" + ", units shaded by map " + unitsShaded + ", unit covers " + unitCovers + ", maps clipped " + Surfaces.clipped + ", ground glows left out " + groundSkipped + ", ground lights " + (tap == null ? -1 : tap.ground.size / LightTap.groundStride) + ", glow field " + glowField.ready() + " (last made in " + glowField.lastMillis + " ms)"
                 + ", lights drawn " + (lit ? lightCount : 0) + " (squares " + squaresDrawn + ", most " + squareMost + ", split " + squaresSplit + ", full " + squaresFull + ")" + ", light pass " + lightReady + ", game lighting drawn here " + gameLit + ", glint " + glintReady + ", reflection image " + (reflection() != null) + ", motion " + (wantMotion ? motion.drawn() + " stroke(s) last frame" : "off"));
         }
         // motion blur: the world picture smeared along the way things move on the screen, before the last step (the
@@ -1630,6 +1666,53 @@ public class Scene{
         if(lightsInFrame) Draw.sort(true);
         // (the squares are drawn without blending)
         Blending.disabled.apply();
+    }
+
+    /** How strong a light that is not a lamp is in the night's lamp map (dimForNight). */
+    static float nightGlow(){
+        // (hidden, for trying strengths: mshaders-test-nightglow, percent)
+        return Core.settings.getInt("mshaders-test-nightglow", 10) / 100f;
+    }
+    private final FloatSeq dimmed = new FloatSeq(), dimmedPicked = new FloatSeq();
+
+    /** on: every recorded light but a lamp's own made weaker (nightGlow), its strength kept to put back; off: put back. */
+    private void dimForNight(boolean on){
+        if(tap == null) return;
+        float[] d = tap.data.items;
+        if(!on){
+            for(int k = 0; k + 1 < dimmed.size; k += 2) d[(int)dimmed.items[k] * LightTap.stride + 6] = dimmed.items[k + 1];
+            dimmed.clear();
+            for(int k = 0; k + 1 < dimmedPicked.size; k += 2) lightData[(int)dimmedPicked.items[k] + 3] = dimmedPicked.items[k + 1];
+            dimmedPicked.clear();
+            return;
+        }
+        dimmed.clear();
+        float nightGlow = nightGlow();
+        int n = tap.data.size / LightTap.stride;
+        for(int i = 0; i < n; i++){
+            int o = i * LightTap.stride;
+            if(isLamp(d[o], d[o + 1])) continue;
+            dimmed.add(i, d[o + 6]);
+            d[o + 6] *= nightGlow;
+        }
+        if(Core.settings.getBool("mshaders-test-nightlog", false) && Core.graphics.getFrameId() % 120 == 0){
+            int lamps = 0;
+            for(int i = 0; i < n; i++) if(isLamp(d[i * LightTap.stride], d[i * LightTap.stride + 1])) lamps++;
+            Log.info("[mshaders] night lamp map: lights @, lamps @, ground @, picked @, air @", n, lamps, tap.ground.size / LightTap.groundStride, lightCount, airCount);
+        }
+        // (and the lights already picked for the light shader: their strength was copied when they were picked)
+        dimmedPicked.clear();
+        for(int i = 0; i < lightCount; i++){
+            int k = i * 4;
+            if(isLamp(lightData[k], lightData[k + 1])) continue;
+            dimmedPicked.add(k, lightData[k + 3]);
+            lightData[k + 3] *= nightGlow;
+        }
+    }
+
+    private static boolean isLamp(float x, float y){
+        mindustry.gen.Building b = Vars.world.buildWorld(x, y);
+        return b instanceof mindustry.world.blocks.power.LightBlock.LightBuild && Math.abs(b.x - x) < 0.01f && Math.abs(b.y - y) < 0.01f;
     }
 
     private void lightPass(FrameBuffer target, int w, int h, int mode){
@@ -2389,6 +2472,8 @@ public class Scene{
         // (dimmed while sand blows: the sun comes through the dust weaker - Skies.sunThrough)
         set(s, "u_glint", glintReady ? ShaderMod.percent(ShaderMod.glintStrength, 100) * Skies.sunThrough() : 0f);
         set(s, "u_aimed", aimReady ? 1f : 0f);
+        // (hidden: the guessed metal shine on sprites with no normal map, off unless asked for)
+        set(s, "u_guessShine", Core.settings.getBool("mshaders-guess-shine", false) ? 1f : 0f);
         set(s, "u_band", ShaderMod.percent(ShaderMod.glintBand, 100));
         set(s, "u_bandWave", (float)Core.settings.getInt("mshaders-band-style", 2));
         set(s, "u_time", Time.globalTime / 60f);
@@ -2403,7 +2488,8 @@ public class Scene{
         Daytime.apply(s);
         Clouds.apply(s);
         Skies.applyComposite(s);
-        if(lightReady){
+        set(s, "u_nightLamp", nightLampReady ? 1f : 0f);
+        if(lightReady || nightLampReady){
             (lightmapNow != null ? lightmapNow : light).getTexture().bind(1);
             set(s, "u_lightmap", 1);
         }
