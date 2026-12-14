@@ -587,6 +587,7 @@ public class SnowCover{
             }
         }
         // melting: fast on a hot building (a second or two), back slowly once it is cold (some 10 seconds)
+        Clock.begin("눈 녹이기");
         for(int i = 0; i < builds.size; i++){
             Building b = builds.get(i);
             if(!b.isValid()) continue;
@@ -595,14 +596,21 @@ public class SnowCover{
             // the warmth of hot buildings nearby reaches it too, as it reaches the ground (the maker: "when a building
             // gives off heat, the other buildings seem not to be touched at all")
             float near = 0f;
-            for(int o = 0; o < sources.size; o += 4){
-                float[] v = sources.items;
-                if(v[o] == b.x && v[o + 1] == b.y) continue;
-                float d = Mathf.dst(b.x, b.y, v[o], v[o + 1]) / (v[o + 2] + b.block.size * Vars.tilesize * 0.5f);
-                near = Math.max(near, v[o + 3] * (1f - Interp.smooth.apply(Mathf.clamp((d - 0.4f) / 0.6f))));
-            }
             // (armour keeps the warmth of the neighbours out, as it keeps its own heat in)
-            if(insulated(b.block)) near = 0f;
+            if(!insulated(b.block)){
+                float[] v = sources.items;
+                float half = b.block.size * Vars.tilesize * 0.5f;
+                for(int o = 0; o < sources.size; o += 4){
+                    if(v[o] == b.x && v[o + 1] == b.y) continue;
+                    float r = v[o + 2] + half;
+                    float dx = b.x - v[o], dy = b.y - v[o + 1];
+                    // past d = 1 the warmth is exactly 0 (smooth(1) = 1): skipped before the square root (the 1.001
+                    // keeps float rounding at the rim on the side of working it out)
+                    if(dx * dx + dy * dy > r * r * 1.001f) continue;
+                    float d = Mathf.dst(b.x, b.y, v[o], v[o + 1]) / r;
+                    near = Math.max(near, v[o + 3] * (1f - Interp.smooth.apply(Mathf.clamp((d - 0.4f) / 0.6f))));
+                }
+            }
             float warm = Math.max(own, near * 0.8f);
             float m = melt.get(key, 0f);
             // spores burning: while the heat is eating them (red, then smoke - "like catching fire, then smoke, gone");
@@ -629,6 +637,7 @@ public class SnowCover{
             if(m > 0f) melt.put(key, m);
             else melt.remove(key, 0f);
         }
+        Clock.end();
         // The ground around hot buildings thaws too. Each place keeps its own record, which goes on cooling after the
         // building is gone (read from the building alone, the ground froze over at once when a smelter was taken
         // down: "it looks covered again immediately"); the most melted of them in view go to the ground's layer.
