@@ -927,45 +927,96 @@ public class Surfaces{
     }
 
     /**
-     * Launch pods in flight (LaunchPayload, sent up by a launch pad): not units and not buildings, so neither list had
-     * them - the pod on the pad had its map, the one in the air lost it (the maker: "the launched pod's normal map is
-     * gone?"). The game draws one at layer 129 (LaunchPayload.draw), its picture the pad's podRegion, or "launchpod" over
-     * anything else.
+     * Launch pods in flight (LaunchPayload, sent up by a launch pad) and pods coming down onto a landing pad (drawn by
+     * LandingPadBuild.draw): not units, and drawn far above the building layers, so neither list had them - the pod on
+     * the pad had its map, the one in the air lost it (the maker: "the launched pod's normal map is gone?", then "the
+     * normal map disappears when it lands"). The game draws both at layer 129, the picture the pad's podRegion (or
+     * "launchpod" for a launched pod over anything else). Each entry: a LaunchPayload or a LandingPadBuild.
      */
-    private final Seq<LaunchPayload> pods = new Seq<>();
-    /** The layer the game draws a pod in flight on (LaunchPayload.draw). */
+    private final Seq<Object> pods = new Seq<>();
+    /** The layer the game draws a pod in flight on (LaunchPayload.draw, LandingPadBuild.draw). */
     private static final float podLayer = 129f;
     /** Maps found by sprite name alone, for a pod's picture whose pad is not under it (null: there is none). */
     private final ObjectMap<String, TextureRegion[]> podMaps = new ObjectMap<>();
+    /** Landing pads near the view (looked for every ten frames, or at once when the view moved away). */
+    private final Seq<mindustry.world.blocks.campaign.LandingPad.LandingPadBuild> landingPads = new Seq<>();
+    private long padLook = -100;
+    private float padX, padY, padR;
+    /** One pod as it is drawn this frame (podAt): where, how large, turned, how opaque, its picture. */
+    private float podX, podY, podScale, podTurn, podAlpha;
+    private TextureRegion podSprite;
+    private Block podOn;
 
     private void collectPods(Rect view){
         if(layers.isEmpty()) return;
+        float reach = 40f;
         for(Drawc d : Groups.draw){
             if(!(d instanceof LaunchPayload pod) || !pod.isAdded()) continue;
             // (it grows to 2.3 times its size on the way up: room for that)
-            float reach = 40f;
             float x = pod.cx(), y = pod.cy();
             if(x + reach < view.x || x - reach > view.x + view.width || y + reach < view.y || y - reach > view.y + view.height) continue;
             if(pod.inFogTo(Vars.player.team())) continue;
-            if(podMap(pod) == null) continue;
-            pods.add(pod);
-            float pass = passOf(podLayer);
-            if(!unitLayers.contains(pass)) unitLayers.add(pass);
+            addPod(pod);
+        }
+        float cx = view.x + view.width / 2f, cy = view.y + view.height / 2f, half = Mathf.dst(view.width, view.height) / 2f;
+        if(Core.graphics.getFrameId() - padLook >= 10 || Mathf.dst(cx, cy, padX, padY) + half + 24f > padR){
+            padLook = Core.graphics.getFrameId();
+            padX = cx;
+            padY = cy;
+            padR = half + 96f;
+            landingPads.clear();
+            for(var data : Vars.state.teams.present){
+                Vars.indexer.eachBlock(data.team, cx, cy, padR, b -> b instanceof mindustry.world.blocks.campaign.LandingPad.LandingPadBuild, b -> landingPads.add((mindustry.world.blocks.campaign.LandingPad.LandingPadBuild)b));
+            }
+        }
+        for(var pad : landingPads){
+            // (it comes down from 100-130 units above the pad: room for that)
+            if(!pad.isValid() || pad.arriving == null || pad.x + reach < view.x || pad.x - reach > view.x + view.width || pad.y + reach < view.y || pad.y - 170f > view.y + view.height) continue;
+            if(pad.inFogTo(Vars.player.team())) continue;
+            addPod(pad);
         }
     }
 
-    /** The picture the game draws that pod with (LaunchPayload.draw). */
-    private static TextureRegion podSprite(LaunchPayload pod){
-        return pod.blockOn() instanceof mindustry.world.blocks.campaign.LaunchPad pad ? pad.podRegion : Core.atlas.find("launchpod");
+    private void addPod(Object pod){
+        if(!podAt(pod) || podMap() == null) return;
+        pods.add(pod);
+        float pass = passOf(podLayer);
+        if(!unitLayers.contains(pass)) unitLayers.add(pass);
     }
 
-    private TextureRegion podMap(LaunchPayload pod){
-        TextureRegion sprite = podSprite(pod);
-        Block on = pod.blockOn();
-        TextureRegion map = on == null ? null : mapOf(on, sprite);
+    /** Where and how the game draws that pod this frame, into podX ... podOn. */
+    private boolean podAt(Object o){
+        if(o instanceof LaunchPayload pod){
+            // LaunchPayload.draw: growing as it rises (towards the view), turning, fading out; drifting a little off its pad
+            podOn = pod.blockOn();
+            podSprite = podOn instanceof mindustry.world.blocks.campaign.LaunchPad pad ? pad.podRegion : Core.atlas.find("launchpod");
+            podAlpha = pod.fout(Interp.pow5Out);
+            podScale = (1f - podAlpha) * 1.3f + 1f;
+            podTurn = pod.fin() * (130f + Mathf.randomSeedRange(pod.id(), 50f));
+            podX = pod.cx();
+            podY = pod.cy();
+            return true;
+        }
+        if(o instanceof mindustry.world.blocks.campaign.LandingPad.LandingPadBuild pad && pad.arriving != null){
+            // LandingPadBuild.draw: coming down from above, shrinking to its size, turning less and less, fading in
+            float fin = Mathf.clamp(pad.arrivingTimer), fout = 1f - fin;
+            podOn = pad.block;
+            podSprite = ((mindustry.world.blocks.campaign.LandingPad)pad.block).podRegion;
+            podAlpha = Interp.pow5Out.apply(fin);
+            podScale = (1f - podAlpha) * 1.3f + 1f;
+            podX = pad.x;
+            podY = pad.y + Interp.pow4In.apply(fout) * (100f + Mathf.randomSeedRange(pad.id() + 2, 30f));
+            podTurn = fout * (90f + Mathf.randomSeedRange(pad.id(), 50f));
+            return true;
+        }
+        return false;
+    }
+
+    /** The map of the pod podAt last found: its pad's, or whichever block has one by the picture's name. */
+    private TextureRegion podMap(){
+        TextureRegion sprite = podSprite;
+        TextureRegion map = podOn == null || sprite == null ? null : mapOf(podOn, sprite);
         if(map != null || !(sprite instanceof TextureAtlas.AtlasRegion named) || named.name == null) return map;
-        // the pad it rose from is not under it (the plain "launchpod", or a pad of another kind): whichever block has
-        // a map by that name
         TextureRegion[] pair = podMaps.get(named.name);
         if(pair == null && !podMaps.containsKey(named.name)){
             for(ObjectMap<String, TextureRegion[]> of : layers.values()){
@@ -977,20 +1028,16 @@ public class Surfaces{
         return pair == null ? null : pair[first] != null ? pair[first] : pair[1 - first];
     }
 
-    /** A pod as LaunchPayload.draw draws it: growing as it rises (towards the view), turning, fading out. */
-    private void drawPod(LaunchPayload pod){
-        TextureRegion map = podMap(pod), sprite = podSprite(pod);
+    private void drawPod(Object pod){
+        if(!podAt(pod)) return;
+        TextureRegion map = podMap(), sprite = podSprite;
         if(map == null) return;
-        float alpha = pod.fout(Interp.pow5Out), scale = (1f - alpha) * 1.3f + 1f;
-        float turn = pod.fin() * (130f + Mathf.randomSeedRange(pod.id(), 50f));
-        Block on = pod.blockOn();
-        shine = on != null ? Gloss.of(on) : Gloss.plain;
+        shine = podOn != null ? Gloss.of(podOn) : Gloss.plain;
         // the cover rides in blue next to the mirroring (mshaders-normals.frag): the shading fades with the pod
-        Draw.color(Mathf.cosDeg(turn) * 0.5f + 0.5f, Mathf.sinDeg(turn) * 0.5f + 0.5f, fadeBlue(alpha), shine);
+        Draw.color(Mathf.cosDeg(podTurn) * 0.5f + 0.5f, Mathf.sinDeg(podTurn) * 0.5f + 0.5f, fadeBlue(podAlpha), shine);
         // drawn at the size of the game's picture, whatever the size of the map
-        float w = sprite.width * sprite.scl() * scale, h = sprite.height * sprite.scl() * scale;
-        // (where the game draws it: it drifts a little off its pad on the way up - cx, cy)
-        Draw.rect(map, pod.cx(), pod.cy(), w, h, turn);
+        float w = sprite.width * sprite.scl() * podScale, h = sprite.height * sprite.scl() * podScale;
+        Draw.rect(map, podX, podY, w, h, podTurn);
     }
 
     /**
@@ -1289,7 +1336,7 @@ public class Surfaces{
             }
         }
         if(passOf(podLayer) == pass){
-            for(LaunchPayload pod : pods){
+            for(Object pod : pods){
                 drawPod(pod);
                 drawn++;
             }

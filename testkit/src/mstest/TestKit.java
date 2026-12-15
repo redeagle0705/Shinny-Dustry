@@ -257,6 +257,9 @@ public class TestKit extends Mod{
     /** pod=: the launch pod put in the air, and how far along its flight it is held. */
     mindustry.gen.LaunchPayload podHeld;
     float podFraction;
+    /** landpod=: the landing pad with a pod coming down, and how far down it is held. */
+    mindustry.world.blocks.campaign.LandingPad.LandingPadBuild landHeld;
+    float landFraction;
     int lastBuildX = -1, lastBuildY = -1;
     boolean holdSide;
     /** Where the test mass drivers stand (tile of the first one; 0 = none), and the angle their heads are held at. */
@@ -510,6 +513,10 @@ public class TestKit extends Mod{
                     reconPlaced.speedScl = 1f;
                 }
                 if(podHeld != null && podHeld.isAdded()) podHeld.time(podHeld.lifetime() * podFraction);
+                if(landHeld != null && landHeld.isValid()){
+                    landHeld.arriving = mindustry.content.Items.copper;
+                    landHeld.arrivingTimer = landFraction;
+                }
                 if(holdSide) holdItemsAtDrill();
                 for(int c = 0; c < crowd.size; c++){
                     if(crowd.get(c).isValid()){
@@ -1141,6 +1148,26 @@ public class TestKit extends Mod{
                 case "reconhold" -> reconHold = Boolean.parseBoolean(v);
                 // pod=BLOCK@DX:DY@FRACTION: a launch pad DX,DY tiles from the core ("none": no pad - the plain launchpod
                 // is drawn) with the pod it sends up already in the air, that far along its flight; held there every update
+                // landpod=DX:DY@FRACTION: a landing pad DX,DY tiles from the core with a pod coming down onto it, that far
+                // along (0 = high above, 1 = landed); held there every update
+                case "landpod" -> {
+                    String[] a = v.split("@");
+                    var core = Vars.player.team().core();
+                    if(core == null){
+                        line("  no core");
+                    }else{
+                        int tx = core.tileX() + Integer.parseInt(a[0].split(":")[0]), ty = core.tileY() + Integer.parseInt(a[0].split(":")[1]);
+                        var t = Vars.world.tile(tx, ty);
+                        if(t != null && t.build == null) t.setBlock(Blocks.landingPad, Vars.player.team(), 0);
+                        if(t != null && t.build instanceof mindustry.world.blocks.campaign.LandingPad.LandingPadBuild pad){
+                            pad.arriving = mindustry.content.Items.copper;
+                            landFraction = Float.parseFloat(a[1]);
+                            pad.arrivingTimer = landFraction;
+                            landHeld = pad;
+                            line("  landing pad at " + tx + "," + ty + ", pod " + landFraction + " of the way down, sprite " + ((mindustry.world.blocks.campaign.LandingPad)pad.block).podRegion);
+                        }else line("  could not place a landing pad there");
+                    }
+                }
                 case "pod" -> {
                     String[] a = v.split("@");
                     var core = Vars.player.team().core();
