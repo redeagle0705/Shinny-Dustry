@@ -504,12 +504,100 @@ public class Shields{
         long salt = e.id * 977L;
         // the same cracks the worn shield showed (mshaders-shield.frag): it breaks along them
         crackSeed = seedOf(e);
+        // the pieces are the same every frame of the break (where, how large, which shield, its cracks): worked out
+        // once and kept (the clipping cost up to a millisecond a frame on a large shield, for a whole second)
+        // (test kit: mshaders-test-noshattercache worked out anew every frame, as before)
+        boolean fresh = Core.settings.getBool("mshaders-test-noshattercache", false);
+        evictBroken();
+        Broken b = fresh ? null : broken.get(e.id);
+        if(b == null || b.x != e.x || b.y != e.y || b.radius != radius || b.sides != sides || b.turn != turn || b.seed != crackSeed){
+            b = build(e.x, e.y, radius, sides, turn, salt, b != null ? b : brokenPool.isEmpty() ? new Broken() : brokenPool.pop());
+            if(!fresh) broken.put(e.id, b);
+        }
+        b.used = Core.graphics.getFrameId();
         float flash = Mathf.clamp(1f - fin / 0.10f);
+        for(int p = 0; p < b.count.size; p++){
+            int n = b.count.get(p);
+            poly.clear();
+            poly.addAll(b.verts.items, b.start.get(p), n * 2);
+            float gx = b.gx.get(p), gy = b.gy.get(p), goes = b.goes.get(p), r1 = b.r1.get(p), r2 = b.r2.get(p);
+            if(fin < goes){
+                // still in place, a little apart from its neighbours: white in the flash and just before it goes
+                float blink = Mathf.clamp(1f - (goes - fin) / 0.05f);
+                cellColor.set(e.color).lerp(Color.white, Math.max(flash, blink) * 0.8f);
+                Draw.z(Layer.shields);
+                Draw.color(cellColor);
+                drawPiece(gx, gy, 0f, 0f, 0f, 1f, 0.7f, n, true);
+            }else{
+                float t = (fin - goes) / 0.55f;
+                if(t >= 1f) continue;
+                float ease = 1f - (1f - t) * (1f - t);
+                float away = Angles.angle(e.x, e.y, gx, gy) + (r1 - 0.5f) * 40f, far = (8f + 18f * r2) * ease;
+                float ox = Mathf.cosDeg(away) * far, oy = Mathf.sinDeg(away) * far;
+                float spin = (r1 - 0.5f) * 140f * ease, scale = 1f - 0.25f * t;
+                Draw.z(Layer.effect + 0.5f);
+                // a pane of glass: faintly tinted, with a bright edge
+                shardColor.set(e.color).lerp(Color.white, 0.4f);
+                shardColor.a = 0.38f * (1f - t);
+                Draw.color(shardColor);
+                drawPiece(gx, gy, ox, oy, spin, scale, 0f, n, true);
+                edgeColor.set(e.color).lerp(Color.white, 0.7f);
+                edgeColor.a = 0.9f * (1f - t);
+                Draw.color(edgeColor);
+                Lines.stroke(1.1f);
+                drawPiece(gx, gy, ox, oy, spin, scale, 0f, n, false);
+            }
+        }
+        if(fresh) brokenPool.add(b);
+        Draw.color();
+        Draw.z(Layer.effect);
+    }
+
+/** The pieces of one breaking shield (shatter): their corners, middles, when each comes loose and how it flies. */
+    private static final class Broken{
+        float x, y, radius, turn, seed;
+        int sides;
+        long used;
+        final FloatSeq verts = new FloatSeq(), gx = new FloatSeq(), gy = new FloatSeq(), goes = new FloatSeq(), r1 = new FloatSeq(), r2 = new FloatSeq();
+        final IntSeq start = new IntSeq(), count = new IntSeq();
+    }
+
+    /** The breaks being drawn, by effect id. */
+    private static final IntMap<Broken> broken = new IntMap<>();
+    private static final Seq<Broken> brokenPool = new Seq<>();
+    private static final IntSeq stale = new IntSeq();
+
+    /** Breaks not drawn for a few frames (over, or out of view - worked out again if they come back) let go. */
+    private static void evictBroken(){
+        if(broken.size < 8) return;
+        long now = Core.graphics.getFrameId();
+        stale.clear();
+        for(IntMap.Entry<Broken> en : broken) if(en.value.used < now - 2) stale.add(en.key);
+        for(int k = 0; k < stale.size; k++) brokenPool.add(broken.remove(stale.get(k)));
+        if(broken.size > 64) broken.clear();
+    }
+
+    /** The pieces of a break, as shatter drew them (the same sums in the same order: the very same numbers). */
+    private static Broken build(float cx, float cy, float radius, int sides, float turn, long salt, Broken out){
+        out.x = cx;
+        out.y = cy;
+        out.radius = radius;
+        out.sides = sides;
+        out.turn = turn;
+        out.seed = crackSeed;
+        out.verts.clear();
+        out.gx.clear();
+        out.gy.clear();
+        out.goes.clear();
+        out.r1.clear();
+        out.r2.clear();
+        out.start.clear();
+        out.count.clear();
         int span = (int)Math.ceil(radius / piece) + 1;
         for(int i = -span; i < span; i++){
             for(int j = -span; j < span; j++){
-                float sx = siteX(e.x, i, j, salt), sy = siteY(e.y, i, j, salt);
-                if(Mathf.dst(sx, sy, e.x, e.y) > radius + piece) continue;
+                float sx = siteX(cx, i, j, salt), sy = siteY(cy, i, j, salt);
+                if(Mathf.dst(sx, sy, cx, cy) > radius + piece) continue;
                 // the piece: the square around its point, cut by the halfway lines to the points around, then by the
                 // shield's polygon
                 poly.clear();
@@ -518,14 +606,14 @@ public class Shields{
                 for(int di = -2; di <= 2 && poly.size >= 6; di++){
                     for(int dj = -2; dj <= 2 && poly.size >= 6; dj++){
                         if(di == 0 && dj == 0) continue;
-                        float nx = siteX(e.x, i + di, j + dj, salt), ny = siteY(e.y, i + di, j + dj, salt);
+                        float nx = siteX(cx, i + di, j + dj, salt), ny = siteY(cy, i + di, j + dj, salt);
                         float a = nx - sx, b = ny - sy;
                         clip(a, b, a * (sx + nx) / 2f + b * (sy + ny) / 2f);
                     }
                 }
                 for(int k = 0; k < sides && poly.size >= 6; k++){
                     float a0 = turn + 360f * k / sides, a1 = turn + 360f * (k + 1) / sides;
-                    float v0x = e.x + Mathf.cosDeg(a0) * radius, v0y = e.y + Mathf.sinDeg(a0) * radius;
+                    float v0x = cx + Mathf.cosDeg(a0) * radius, v0y = cy + Mathf.sinDeg(a0) * radius;
                     float ex = Mathf.cosDeg(a1) * radius - Mathf.cosDeg(a0) * radius, ey = Mathf.sinDeg(a1) * radius - Mathf.sinDeg(a0) * radius;
                     clip(ey, -ex, ey * v0x - ex * v0y);
                 }
@@ -541,39 +629,20 @@ public class Shields{
 
                 long seed = salt ^ (long)i * 19349663L ^ (long)j * 73856093L;
                 float h = Mathf.randomSeed(seed), r1 = Mathf.randomSeed(seed + 1L), r2 = Mathf.randomSeed(seed + 2L);
-                float dist = Mathf.dst(gx, gy, e.x, e.y) / radius;
+                float dist = Mathf.dst(gx, gy, cx, cy) / radius;
                 // when this piece comes loose: after the flash, the middle first
                 float goes = 0.10f + 0.30f * (0.5f * dist + 0.5f * h);
-                if(fin < goes){
-                    // still in place, a little apart from its neighbours: white in the flash and just before it goes
-                    float blink = Mathf.clamp(1f - (goes - fin) / 0.05f);
-                    cellColor.set(e.color).lerp(Color.white, Math.max(flash, blink) * 0.8f);
-                    Draw.z(Layer.shields);
-                    Draw.color(cellColor);
-                    drawPiece(gx, gy, 0f, 0f, 0f, 1f, 0.7f, n, true);
-                }else{
-                    float t = (fin - goes) / 0.55f;
-                    if(t >= 1f) continue;
-                    float ease = 1f - (1f - t) * (1f - t);
-                    float away = Angles.angle(e.x, e.y, gx, gy) + (r1 - 0.5f) * 40f, far = (8f + 18f * r2) * ease;
-                    float ox = Mathf.cosDeg(away) * far, oy = Mathf.sinDeg(away) * far;
-                    float spin = (r1 - 0.5f) * 140f * ease, scale = 1f - 0.25f * t;
-                    Draw.z(Layer.effect + 0.5f);
-                    // a pane of glass: faintly tinted, with a bright edge
-                    shardColor.set(e.color).lerp(Color.white, 0.4f);
-                    shardColor.a = 0.38f * (1f - t);
-                    Draw.color(shardColor);
-                    drawPiece(gx, gy, ox, oy, spin, scale, 0f, n, true);
-                    edgeColor.set(e.color).lerp(Color.white, 0.7f);
-                    edgeColor.a = 0.9f * (1f - t);
-                    Draw.color(edgeColor);
-                    Lines.stroke(1.1f);
-                    drawPiece(gx, gy, ox, oy, spin, scale, 0f, n, false);
-                }
+                out.start.add(out.verts.size);
+                out.count.add(n);
+                out.verts.addAll(poly.items, 0, n * 2);
+                out.gx.add(gx);
+                out.gy.add(gy);
+                out.goes.add(goes);
+                out.r1.add(r1);
+                out.r2.add(r2);
             }
         }
-        Draw.color();
-        Draw.z(Layer.effect);
+        return out;
     }
 
     /** The piece in "poly" (n corners, middle gx, gy): moved, turned about its middle, scaled, pulled in by "inset" world units; filled or as an outline. */
