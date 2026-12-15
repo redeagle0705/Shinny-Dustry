@@ -1654,6 +1654,33 @@ public class TestKit extends Mod{
                     }
                     line("  payloads: " + type.name + " on a mega and on a payload conveyor");
                 }
+                case "payline" -> {
+                    // payline=UNIT@N@ROT@FRAC: N payload conveyors in a line from the middle of the view, facing ROT (0
+                    // right, 1 up ...), a UNIT put on the first one FRAC of the way along it (it then rides on, to the
+                    // next conveyor - the maker's picture: a unit going from one conveyor onto the next)
+                    String[] a = v.split("@");
+                    var type = Vars.content.unit(a[0]);
+                    int n = Integer.parseInt(a[1]), rot = Integer.parseInt(a[2]);
+                    float frac = a.length > 3 ? Float.parseFloat(a[3]) : 0f;
+                    var team = Vars.player.team();
+                    float cx = camSet ? camX : Core.camera.position.x, cy = camSet ? camY : Core.camera.position.y;
+                    int tx = (int)(cx / Vars.tilesize), ty = (int)(cy / Vars.tilesize);
+                    int dx = rot == 0 ? 3 : rot == 2 ? -3 : 0, dy = rot == 1 ? 3 : rot == 3 ? -3 : 0;
+                    for(int i = 0; i < n; i++){
+                        for(int ox = -1; ox <= 1; ox++) for(int oy = -1; oy <= 1; oy++){
+                            var c = Vars.world.tile(tx + dx * i + ox, ty + dy * i + oy);
+                            if(c != null && c.build == null && c.block() != Blocks.air) c.setAir();
+                        }
+                        var t = Vars.world.tile(tx + dx * i, ty + dy * i);
+                        if(t != null) t.setBlock(Blocks.payloadConveyor, team, rot);
+                    }
+                    if(type != null && Vars.world.build(tx, ty) instanceof mindustry.world.blocks.payloads.PayloadConveyor.PayloadConveyorBuild pc){
+                        pc.handlePayload(pc, new mindustry.world.blocks.payloads.UnitPayload(type.create(team)));
+                        // (how far along it: PayloadConveyor's progress counts up to moveTime)
+                        pc.progress = ((mindustry.world.blocks.payloads.PayloadConveyor)pc.block).moveTime * frac;
+                    }
+                    line("  payline: " + n + " conveyors facing " + rot + ", " + a[0] + " on the first");
+                }
                 case "freeze" -> freeze = Boolean.parseBoolean(v);
                 case "jam" -> {
                     // jam=true: every unit factory of the team makes its first unit at once (the team cheats: no power,

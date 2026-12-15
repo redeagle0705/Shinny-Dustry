@@ -1084,7 +1084,18 @@ public class Surfaces{
                 // it goes under that block's top in the game, and lifted it would lie over it
                 if(pcb.item instanceof mindustry.world.blocks.payloads.UnitPayload up && up.unit != null){
                     float halfBlock = b.block.size * Vars.tilesize / 2f, r = up.unit.hitSize / 2f;
-                    if(Math.abs(up.unit.x - b.x) + r <= halfBlock && Math.abs(up.unit.y - b.y) + r <= halfBlock) p = up;
+                    float dx = up.unit.x - b.x, dy = up.unit.y - b.y;
+                    if(Math.abs(dx) + r <= halfBlock && Math.abs(dy) + r <= halfBlock) p = up;
+                    else{
+                        // Half off it: over the conveyor it came from or goes to next (passed from one to the next), or
+                        // over bare ground at the end of the line, the game draws it over all of that too - lifted whole.
+                        // Left out of that before, the next conveyor's shading and ambient occlusion lay over it and its
+                        // own map was missing (the maker: "the other normal maps cover the unit on the payload conveyor,
+                        // the unit's own normal map is gone, and the ambient occlusion lies across its middle").
+                        float edge = halfBlock + 1f;
+                        Building next = Math.abs(dx) >= Math.abs(dy) ? Vars.world.buildWorld(b.x + Math.signum(dx) * edge, b.y) : Vars.world.buildWorld(b.x, b.y + Math.signum(dy) * edge);
+                        if(next == null || next instanceof mindustry.world.blocks.payloads.PayloadConveyor.PayloadConveyorBuild) p = up;
+                    }
                 }
             }
             // (the mass driver: only a loaded payload lies over its top in the game - one being taken in or set down lies
