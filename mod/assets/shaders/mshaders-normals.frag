@@ -8,7 +8,8 @@
 // The very top of the range means "no gloss of its own": then the pixel is as glossy as its block.
 // A sprite that is drawn turned has to have its directions turned too; the angle comes in the sprite's colour:
 // red = cosine, green = sine, each squeezed into 0..1. Blue says how the sprite is mirrored. Alpha says how glossy the
-// block is (Gloss.java), for the pixels that have no gloss of their own.
+// block is (Gloss.java), for the pixels that have no gloss of their own. A little above the mirroring, blue also says how
+// much of the map to lay (Surfaces.fadeBlue: 0.1 more = none): a launch pod fading out on its way up.
 // Where the map is transparent nothing is written, so a layer only replaces what lies under its own shape.
 // The texture holds colour times alpha and may be read between pixels (smooth edges on a turned sprite): dividing by
 // alpha gives back the values of the opaque pixels alone.
@@ -28,7 +29,9 @@ float glossOf(float part){
 }
 
 void main(){
-    vec4 m = texture2D(u_texture, v_texCoords);
+    float mirror = floor(v_color.b * 4.0 + 0.5);
+    float cover = clamp(1.0 - (v_color.b - mirror * 0.25) * 10.0, 0.0, 1.0);
+    vec4 m = texture2D(u_texture, v_texCoords) * cover;
     if(m.a < 0.02) discard;
     vec3 v = m.rgb / m.a;
     // The gloss is taken from the one pixel of the map this point is on, not read between pixels: its top of range is a
@@ -51,7 +54,6 @@ void main(){
     vec2 n = v.rg * 2.0 - 1.0;
     // a mirrored sprite (a conveyor that bends or is joined from the other side): blue = 0, 1/4 (left-right), 1/2
     // (up-down) or 3/4 (both). Mirrored first, then turned - the order the sprite itself is drawn in.
-    float mirror = floor(v_color.b * 4.0 + 0.5);
     if(mod(mirror, 2.0) > 0.5) n.x = -n.x;
     if(mirror > 1.5) n.y = -n.y;
     vec2 turn = v_color.rg * 2.0 - 1.0;

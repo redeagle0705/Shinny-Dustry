@@ -254,6 +254,9 @@ public class TestKit extends Mod{
     mindustry.world.blocks.units.Reconstructor.ReconstructorBuild reconPlaced;
     float reconFraction;
     boolean reconHold;
+    /** pod=: the launch pod put in the air, and how far along its flight it is held. */
+    mindustry.gen.LaunchPayload podHeld;
+    float podFraction;
     int lastBuildX = -1, lastBuildY = -1;
     boolean holdSide;
     /** Where the test mass drivers stand (tile of the first one; 0 = none), and the angle their heads are held at. */
@@ -506,6 +509,7 @@ public class TestKit extends Mod{
                     reconPlaced.progress = ((mindustry.world.blocks.units.Reconstructor)reconPlaced.block).constructTime * reconFraction;
                     reconPlaced.speedScl = 1f;
                 }
+                if(podHeld != null && podHeld.isAdded()) podHeld.time(podHeld.lifetime() * podFraction);
                 if(holdSide) holdItemsAtDrill();
                 for(int c = 0; c < crowd.size; c++){
                     if(crowd.get(c).isValid()){
@@ -1135,6 +1139,33 @@ public class TestKit extends Mod{
                 // full speed (speedScl 1), so the shots show it as it looks while it runs (unpowered, its speed falls to
                 // 0: a cold band, a dim blueprint)
                 case "reconhold" -> reconHold = Boolean.parseBoolean(v);
+                // pod=BLOCK@DX:DY@FRACTION: a launch pad DX,DY tiles from the core ("none": no pad - the plain launchpod
+                // is drawn) with the pod it sends up already in the air, that far along its flight; held there every update
+                case "pod" -> {
+                    String[] a = v.split("@");
+                    var core = Vars.player.team().core();
+                    var block = a[0].equals("none") ? null : Vars.content.block(a[0]);
+                    if(core == null){
+                        line("  no core");
+                    }else{
+                        int tx = core.tileX() + Integer.parseInt(a[1].split(":")[0]), ty = core.tileY() + Integer.parseInt(a[1].split(":")[1]);
+                        var t = Vars.world.tile(tx, ty);
+                        if(block != null && t != null && t.build == null) t.setBlock(block, Vars.player.team(), 0);
+                        // (the pod of an earlier shot away: one pod in the picture)
+                        if(podHeld != null && podHeld.isAdded()) podHeld.remove();
+                        if(t != null){
+                            var pod = mindustry.gen.LaunchPayload.create();
+                            pod.set(t.build != null ? t.build : t);
+                            pod.lifetime(120f);
+                            pod.team(Vars.player.team());
+                            podFraction = Float.parseFloat(a[2]);
+                            pod.time(120f * podFraction);
+                            pod.add();
+                            podHeld = pod;
+                            line("  pod over " + (t.build == null ? "nothing" : t.build.block.name) + " at " + tx + "," + ty + ", " + podFraction + " along");
+                        }else line("  no tile there");
+                    }
+                }
                 case "buildat" -> {
                     // buildat=BLOCK@DX:DY: the player's unit builds that block DX,DY tiles from the core (the unit put
                     // 4 tiles below it, the core filled with every item); buildat=break@DX:DY breaks what stands there

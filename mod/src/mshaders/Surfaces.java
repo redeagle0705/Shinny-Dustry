@@ -889,9 +889,12 @@ public class Surfaces{
     public FloatSeq collectUnits(){
         units.clear();
         unitLayers.clear();
-        if(looks.isEmpty() || Vars.player == null) return unitLayers;
+        pods.clear();
+        if(Vars.player == null) return unitLayers;
         // (a rectangle of its own: Tmp.r1 is anybody's, and the checks below may use it)
         Rect view = Core.camera.bounds(viewRect);
+        collectPods(view);
+        if(looks.isEmpty()) return unitLayers;
         for(Unit unit : Groups.unit){
             if(!looks.containsKey(unit.type)) continue;
             float reach = Math.max(unit.hitSize * 2f, 16f) + 8f;
@@ -921,6 +924,81 @@ public class Surfaces{
         // where two units overlap, the one on the higher layer is on top - here as in the game
         if(units.size > 1) units.sort(byLayer);
         return unitLayers;
+    }
+
+    /**
+     * Launch pods in flight (LaunchPayload, sent up by a launch pad): not units and not buildings, so neither list had
+     * them - the pod on the pad had its map, the one in the air lost it (the maker: "the launched pod's normal map is
+     * gone?"). The game draws one at layer 129 (LaunchPayload.draw), its picture the pad's podRegion, or "launchpod" over
+     * anything else.
+     */
+    private final Seq<LaunchPayload> pods = new Seq<>();
+    /** The layer the game draws a pod in flight on (LaunchPayload.draw). */
+    private static final float podLayer = 129f;
+    /** Maps found by sprite name alone, for a pod's picture whose pad is not under it (null: there is none). */
+    private final ObjectMap<String, TextureRegion[]> podMaps = new ObjectMap<>();
+
+    private void collectPods(Rect view){
+        if(layers.isEmpty()) return;
+        for(Drawc d : Groups.draw){
+            if(!(d instanceof LaunchPayload pod) || !pod.isAdded()) continue;
+            // (it grows to 2.3 times its size on the way up: room for that)
+            float reach = 40f;
+            float x = pod.cx(), y = pod.cy();
+            if(x + reach < view.x || x - reach > view.x + view.width || y + reach < view.y || y - reach > view.y + view.height) continue;
+            if(pod.inFogTo(Vars.player.team())) continue;
+            if(podMap(pod) == null) continue;
+            pods.add(pod);
+            float pass = passOf(podLayer);
+            if(!unitLayers.contains(pass)) unitLayers.add(pass);
+        }
+    }
+
+    /** The picture the game draws that pod with (LaunchPayload.draw). */
+    private static TextureRegion podSprite(LaunchPayload pod){
+        return pod.blockOn() instanceof mindustry.world.blocks.campaign.LaunchPad pad ? pad.podRegion : Core.atlas.find("launchpod");
+    }
+
+    private TextureRegion podMap(LaunchPayload pod){
+        TextureRegion sprite = podSprite(pod);
+        Block on = pod.blockOn();
+        TextureRegion map = on == null ? null : mapOf(on, sprite);
+        if(map != null || !(sprite instanceof TextureAtlas.AtlasRegion named) || named.name == null) return map;
+        // the pad it rose from is not under it (the plain "launchpod", or a pad of another kind): whichever block has
+        // a map by that name
+        TextureRegion[] pair = podMaps.get(named.name);
+        if(pair == null && !podMaps.containsKey(named.name)){
+            for(ObjectMap<String, TextureRegion[]> of : layers.values()){
+                pair = of.get(named.name);
+                if(pair != null) break;
+            }
+            podMaps.put(named.name, pair);
+        }
+        return pair == null ? null : pair[first] != null ? pair[first] : pair[1 - first];
+    }
+
+    /** A pod as LaunchPayload.draw draws it: growing as it rises (towards the view), turning, fading out. */
+    private void drawPod(LaunchPayload pod){
+        TextureRegion map = podMap(pod), sprite = podSprite(pod);
+        if(map == null) return;
+        float alpha = pod.fout(Interp.pow5Out), scale = (1f - alpha) * 1.3f + 1f;
+        float turn = pod.fin() * (130f + Mathf.randomSeedRange(pod.id(), 50f));
+        Block on = pod.blockOn();
+        shine = on != null ? Gloss.of(on) : Gloss.plain;
+        // the cover rides in blue next to the mirroring (mshaders-normals.frag): the shading fades with the pod
+        Draw.color(Mathf.cosDeg(turn) * 0.5f + 0.5f, Mathf.sinDeg(turn) * 0.5f + 0.5f, fadeBlue(alpha), shine);
+        // drawn at the size of the game's picture, whatever the size of the map
+        float w = sprite.width * sprite.scl() * scale, h = sprite.height * sprite.scl() * scale;
+        // (where the game draws it: it drifts a little off its pad on the way up - cx, cy)
+        Draw.rect(map, pod.cx(), pod.cy(), w, h, turn);
+    }
+
+    /**
+     * Blue of a map's colour: which way it is mirrored (0, 1/4, 1/2, 3/4) and, a little above that, how much of the map
+     * to lay - 0.1 for none (mshaders-normals.frag reads it back). Nothing above the mirroring: all of it.
+     */
+    static float fadeBlue(float cover){
+        return (1f - Mathf.clamp(cover)) * 0.1f;
     }
 
     /** Units carried as payload this frame, and the layer each is drawn at (that of what carries it). */
@@ -1197,6 +1275,12 @@ public class Surfaces{
                 if(look == null) continue;
                 drawUnit(unit, look, round == 0);
                 if(round == 1) drawn++;
+            }
+        }
+        if(passOf(podLayer) == pass){
+            for(LaunchPayload pod : pods){
+                drawPod(pod);
+                drawn++;
             }
         }
         Draw.color();
