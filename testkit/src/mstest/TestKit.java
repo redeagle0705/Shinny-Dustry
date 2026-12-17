@@ -250,6 +250,8 @@ public class TestKit extends Mod{
     float[] lampPos, unitPos, hoverPos;
     float holdTime = -1f;
     float holdLand = -1f;
+    /** The accelerator the accel key put down last. */
+    mindustry.world.blocks.campaign.Accelerator.AcceleratorBuild accelPlaced;
     /** recon=: the reconstructor placed last and the share of its upgrade asked for; reconhold=true holds it there */
     mindustry.world.blocks.units.Reconstructor.ReconstructorBuild reconPlaced;
     float reconFraction;
@@ -1616,16 +1618,19 @@ public class TestKit extends Mod{
                 case "paint" -> paintFloors(v);
                 case "ore" -> paintOre(v);
                 case "blockpayload" -> {
-                    // blockpayload=BLOCK: a building of that block carried by a quad held in the air, 7 tiles left of the
-                    // middle of the view (TopPeek: a carried factory keeps its top while one of its kind is hovered)
-                    var block = Vars.content.block(v);
+                    // blockpayload=BLOCK[@UNIT]: a building of that block carried by a quad (or that unit) held in the air,
+                    // 7 tiles left of the middle of the view (TopPeek: a carried factory keeps its top while one of its kind is hovered)
+                    String[] bpa = v.split("@");
+                    var block = Vars.content.block(bpa[0]);
+                    var carrierType = bpa.length > 1 ? Vars.content.unit(bpa[1]) : UnitTypes.quad;
+                    if(carrierType == null) carrierType = UnitTypes.quad;
                     if(block == null){
                         line("  no such block: " + v);
                         continue;
                     }
                     var team = Vars.player.team();
                     float cx = camSet ? camX : Core.camera.position.x, cy = camSet ? camY : Core.camera.position.y;
-                    var carrier = UnitTypes.quad.spawn(team, cx - 7 * Vars.tilesize, cy);
+                    var carrier = carrierType.spawn(team, cx - 7 * Vars.tilesize, cy);
                     carrier.controller(new mindustry.entities.units.AIController(){
                         @Override
                         public void updateMovement(){
@@ -1636,8 +1641,9 @@ public class TestKit extends Mod{
                         public void updateTargeting(){
                         }
                     });
-                    ((mindustry.gen.Payloadc)carrier).addPayload(new mindustry.world.blocks.payloads.BuildPayload(block, team));
-                    line("  " + block.name + " carried at " + (int)(carrier.x / Vars.tilesize) + "," + (int)(carrier.y / Vars.tilesize));
+                    if(carrier instanceof mindustry.gen.Payloadc carries) carries.addPayload(new mindustry.world.blocks.payloads.BuildPayload(block, team));
+                    else line("  " + carrierType.name + " carries nothing");
+                    line("  " + block.name + " carried by a " + carrierType.name + " at " + (int)(carrier.x / Vars.tilesize) + "," + (int)(carrier.y / Vars.tilesize));
                     // and one on a payload conveyor 4 tiles below the middle of the view (the quad draws its load under itself)
                     int tx = (int)(cx / Vars.tilesize), ty = (int)(cy / Vars.tilesize) - 4;
                     var t = Vars.world.tile(tx, ty);
@@ -1701,12 +1707,79 @@ public class TestKit extends Mod{
                         var t = Vars.world.tile(tx + dx * i, ty + dy * i);
                         if(t != null) t.setBlock(Blocks.payloadConveyor, team, rot);
                     }
-                    if(type != null && Vars.world.build(tx, ty) instanceof mindustry.world.blocks.payloads.PayloadConveyor.PayloadConveyorBuild pc){
-                        pc.handlePayload(pc, new mindustry.world.blocks.payloads.UnitPayload(type.create(team)));
+                    // (or a building of that block, if there is no such unit)
+                    var lineBlock = type == null ? Vars.content.block(a[0]) : null;
+                    if((type != null || lineBlock != null) && Vars.world.build(tx, ty) instanceof mindustry.world.blocks.payloads.PayloadConveyor.PayloadConveyorBuild pc){
+                        pc.handlePayload(pc, type != null ? new mindustry.world.blocks.payloads.UnitPayload(type.create(team)) : new mindustry.world.blocks.payloads.BuildPayload(lineBlock, team));
                         // (how far along it: PayloadConveyor's progress counts up to moveTime)
                         pc.progress = ((mindustry.world.blocks.payloads.PayloadConveyor)pc.block).moveTime * frac;
                     }
                     line("  payline: " + n + " conveyors facing " + rot + ", " + a[0] + " on the first");
+                }
+                case "payin" -> {
+                    // payin=HOLDER@BLOCK[@loaded]: a payload block (loader, unloader, constructor, assembler, mass driver...)
+                    // in the middle of the view, holding a building of BLOCK (the team cheats: it may be anything)
+                    String[] a = v.split("@");
+                    var holder = Vars.content.block(a[0]);
+                    var held = a.length > 1 ? Vars.content.block(a[1]) : null;
+                    var team = Vars.player.team();
+                    Vars.state.rules.teams.get(team).cheat = true;
+                    float cx = camSet ? camX : Core.camera.position.x, cy = camSet ? camY : Core.camera.position.y;
+                    int tx = (int)(cx / Vars.tilesize), ty = (int)(cy / Vars.tilesize);
+                    var t = holder == null ? null : Vars.world.tile(tx, ty);
+                    if(t == null || held == null){
+                        line("  could not put " + v);
+                        continue;
+                    }
+                    t.setBlock(holder, team, 0);
+                    var b = Vars.world.build(tx, ty);
+                    var payload = new mindustry.world.blocks.payloads.BuildPayload(held, team);
+                    if(b instanceof mindustry.world.blocks.payloads.PayloadBlock.PayloadBlockBuild<?> pb){
+                        @SuppressWarnings("unchecked")
+                        var raw = (mindustry.world.blocks.payloads.PayloadBlock.PayloadBlockBuild<mindustry.world.blocks.payloads.Payload>)pb;
+                        raw.payload = payload;
+                        raw.payVector.setZero();
+                        raw.payRotation = 0f;
+                        payload.set(b.x, b.y, 0f);
+                        if(b instanceof mindustry.world.blocks.payloads.PayloadMassDriver.PayloadDriverBuild pd && a.length > 2){
+                            pd.loaded = true;
+                            pd.effectDelayTimer = 0f;
+                        }
+                        line("  payin: " + held.name + " in a " + holder.name + " at " + tx + "," + ty);
+                    }else line("  " + holder.name + " holds no payloads");
+                }
+                case "accel" -> {
+                    // accel=DX:DY@P: an interplanetary accelerator DX,DY tiles from the core, its core built that far (P,
+                    // 1 = done: the core sits printed over it); accel=launch@F: the last one placed launching, held F of
+                    // the way (past 0.65 the core is in the air)
+                    String[] a = v.split("@");
+                    if(a[0].equals("launch")){
+                        if(accelPlaced == null || !accelPlaced.isValid()) line("  no accelerator placed");
+                        else{
+                            Vars.renderer.showLaunch(accelPlaced);
+                            holdLand = accelPlaced.launchDuration() * (1f - Float.parseFloat(a[1]));
+                            Vars.renderer.landTime = holdLand;
+                            // (beginLaunch puts a picture over the screen that turns white once the launch would be over)
+                            Core.scene.getElements().each(e -> e instanceof arc.scene.ui.Image && e.getActions().size > 0, arc.scene.Element::remove);
+                            line("  accel launching, land time " + holdLand);
+                        }
+                        continue;
+                    }
+                    var core = Vars.player.team().core();
+                    var team = Vars.player.team();
+                    Vars.state.rules.teams.get(team).cheat = true;
+                    var t = core == null ? null : Vars.world.tile(core.tile.x + Integer.parseInt(a[0].split(":")[0]), core.tile.y + Integer.parseInt(a[0].split(":")[1]));
+                    if(t == null){
+                        line("  could not put accelerator");
+                        continue;
+                    }
+                    t.setBlock(Blocks.interplanetaryAccelerator, team, 0);
+                    if(Vars.world.build(t.x, t.y) instanceof mindustry.world.blocks.campaign.Accelerator.AcceleratorBuild acc){
+                        acc.progress = a.length > 1 ? Float.parseFloat(a[1]) : 1f;
+                        acc.heat = 1f;
+                        accelPlaced = acc;
+                        line("  accelerator at " + t.x + "," + t.y + ", core " + acc.progress);
+                    }
                 }
                 case "freeze" -> freeze = Boolean.parseBoolean(v);
                 case "jam" -> {

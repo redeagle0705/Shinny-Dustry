@@ -894,6 +894,7 @@ public class Surfaces{
         // (a rectangle of its own: Tmp.r1 is anybody's, and the checks below may use it)
         Rect view = Core.camera.bounds(viewRect);
         collectPods(view);
+        collectFloating(view);
         if(looks.isEmpty()) return unitLayers;
         for(Unit unit : Groups.unit){
             if(!looks.containsKey(unit.type)) continue;
@@ -1341,8 +1342,210 @@ public class Surfaces{
                 drawn++;
             }
         }
+        drawn += layFloating(pass);
         Draw.color();
         return drawn;
+    }
+
+    /**
+     * Blocks the game draws whole far above the building layers, where no building pass reaches: the core coming down
+     * at the start of a map or going up in a launch (the renderer's landing at Layer.space - a large, turning copy over
+     * the real core, flat until the last frame), and a building carried by a unit (BuildPayload.draw under the carrier).
+     * Each entry: the Building the landing is drawn by (a core, or an accelerator launching its core), or the Unit
+     * carrying a building.
+     */
+    private final Seq<Object> floating = new Seq<>();
+    /** The layer each carrier draws the building it carries at (UnitType.drawPayload). */
+    private final ObjectFloatMap<Object> floatZ = new ObjectFloatMap<>();
+    /** What the game laid down for one of them, caught again in its pass. */
+    private final Seq<Shot> floatShots = new Seq<>();
+    /** Where caught() puts everything when not null, whatever its layer. */
+    private Seq<Shot> catchAll;
+    /** BuildPayload.draw: a carried building's sprites on a layer of their own below 91 all come out at this one. */
+    private static final float carriedLow = 0.0011f + 89f;
+    private java.lang.reflect.Method accLanding;
+
+    private void collectFloating(Rect view){
+        floating.clear();
+        floatZ.clear();
+        if(layers.isEmpty()) return;
+        if(Vars.renderer.getLandTime() > 0f){
+            Building lander = landing();
+            Block shown = landingBlock(lander);
+            if(shown != null && layers.containsKey(shown) && !broken.contains(shown)){
+                floating.add(lander);
+                addPass(Layer.space);
+            }
+        }
+        for(Unit carrier : Groups.unit){
+            if(!(carrier instanceof Payloadc pc) || !pc.hasPayload() || !carrier.isValid() || carrier.inFogTo(Vars.player.team())) continue;
+            if(!(pc.payloads().first() instanceof mindustry.world.blocks.payloads.BuildPayload bp) || !layers.containsKey(bp.block()) || broken.contains(bp.block())) continue;
+            // (only where the game draws the carrier, and its load with it: EntityGroup.draw, by the carrier's clipSize)
+            float reach = carrier.clipSize() / 2f;
+            if(carrier.x + reach < view.x || carrier.x - reach > view.x + view.width || carrier.y + reach < view.y || carrier.y - reach > view.y + view.height) continue;
+            // UnitType.draw: the payload at min(z - 0.01, 99) - 0.02 of the carrier's own layer
+            float z = Math.min(layerOf(carrier) - 0.01f, 99f) - 0.02f;
+            floating.add(carrier);
+            floatZ.put(carrier, z);
+            // What it draws on a layer of its own lands at 89.0011 (BuildPayload.draw's remapping); the rest stays on the
+            // carrier's layer, just under the carrier - shaded in a pass of its own right there, before the carrier is
+            // drawn over it (a mega's or an oct's at 89.97, the next unit pass at 90.035 would be after the carrier).
+            // A quad's load has its turret heads under its base, as the game draws it.
+            addPass(carriedLow);
+            float plain = carriedPass(z);
+            if(!unitLayers.contains(plain)) unitLayers.add(plain);
+        }
+    }
+
+    /** The pass for what a carrier's load draws on the carrier's own layer z: just after it (Scene adds unitPassOffset). */
+    private static float carriedPass(float z){
+        return z - Surfaces.unitPassOffset + 0.015f;
+    }
+
+    private void addPass(float z){
+        float pass = passOf(z);
+        if(!unitLayers.contains(pass)) unitLayers.add(pass);
+    }
+
+    /** What the renderer's landing (or launch) is drawn by: Renderer.launchAnimator, else the player's core. */
+    private static Building landing(){
+        Object animator;
+        try{
+            animator = arc.util.Reflect.get(mindustry.core.Renderer.class, Vars.renderer, "launchAnimator");
+        }catch(Throwable t){
+            animator = Vars.player == null ? null : Vars.player.bestCore();
+        }
+        return animator instanceof Building b && b.isValid() ? b : null;
+    }
+
+    /** The block whose picture that landing shows, or null while it shows none (an accelerator still charging). */
+    private static Block landingBlock(Building lander){
+        if(lander instanceof mindustry.world.blocks.storage.CoreBlock.CoreBuild) return lander.block;
+        if(lander instanceof mindustry.world.blocks.campaign.Accelerator.AcceleratorBuild acc){
+            var a = (mindustry.world.blocks.campaign.Accelerator)acc.block;
+            // (AcceleratorBuild.drawLaunch: the core flies off only once the charge is done)
+            return acc.launchDuration() - Vars.renderer.getLandTime() >= a.chargeDuration ? a.launchBlock : null;
+        }
+        return null;
+    }
+
+    /** The maps of the floating blocks of that pass: each drawn by the game once more, its sprites caught and laid. */
+    private int layFloating(float pass){
+        int drawn = 0;
+        for(Object o : floating){
+            recycle(floatShots);
+            float cover = 1f;
+            float low = passOf(carriedLow), own = -1f;
+            if(o instanceof Unit carrier){
+                if(!(carrier instanceof Payloadc pc) || !pc.hasPayload() || !(pc.payloads().first() instanceof mindustry.world.blocks.payloads.BuildPayload bp)) continue;
+                float z = floatZ.get(carrier, 0f);
+                own = carriedPass(z);
+                if(low != pass && own != pass) continue;
+                catchDrawn(bp.block(), bp.block(), bp.build, () -> {
+                    // (where the carrier holds it this frame: UnitType.drawPayload)
+                    bp.set(carrier.x, carrier.y, carrier.rotation);
+                    Draw.z(z);
+                    bp.draw();
+                });
+            }else if(o instanceof Building lander){
+                if(passOf(Layer.space) != pass) continue;
+                Block shown = landingBlock(lander);
+                if(shown == null) continue;
+                catchDrawn(lander.block, shown, lander, () -> {
+                    Draw.z(Layer.space);
+                    drawLanding(lander);
+                });
+                // The clouds come down with the core in the same drawing, over it: the shading fades under them (there
+                // are none unless the map's rules give them a colour - CoreBlock.CoreBuild.drawLaunch).
+                if(Vars.state.rules.cloudColor.a > 1e-4f) cover = 1f - Mathf.sample(mindustry.world.blocks.storage.CoreBlock.cloudAlphas, landed(lander) + 0.25f) * 0.81f;
+            }
+            // only what lies on this pass's layer (a carried building's sprites are on two: remapped ones down at 89.0011)
+            for(int i = floatShots.size - 1; i >= 0; i--){
+                float z = floatShots.get(i).z;
+                float of = own < 0f ? passOf(z) : z < 89.5f ? low : own;
+                if(of != pass) spare.add(floatShots.remove(i));
+            }
+            if(floatShots.isEmpty()) continue;
+            lay(floatShots, fadeBlue(cover));
+            drawn++;
+        }
+        recycle(floatShots);
+        return drawn;
+    }
+
+    /**
+     * How far the landing is, as the game's drawing of it goes by (1 = on the ground): the renderer's own for a core;
+     * for an accelerator, how far its core has flown out of the part after the charge (AcceleratorBuild.drawLaunch).
+     */
+    private static float landed(Building lander){
+        float fin = Vars.renderer.getLandTimeIn();
+        if(!(lander instanceof mindustry.world.blocks.campaign.Accelerator.AcceleratorBuild acc)) return fin;
+        var a = (mindustry.world.blocks.campaign.Accelerator)acc.block;
+        float k = a.chargeDuration / (a.launchDuration + a.chargeDuration);
+        return 1f - Mathf.clamp(1f - fin - k) / (1f - k);
+    }
+
+    /** The landing as the game draws it at Layer.space, without the particles and clouds round it. */
+    private void drawLanding(Building lander){
+        if(lander instanceof mindustry.world.blocks.storage.CoreBlock.CoreBuild core){
+            core.drawLanding(core.x, core.y);
+            return;
+        }
+        var acc = (mindustry.world.blocks.campaign.Accelerator.AcceleratorBuild)lander;
+        float flown = landed(acc);
+        try{
+            if(accLanding == null){
+                accLanding = mindustry.world.blocks.campaign.Accelerator.AcceleratorBuild.class.getDeclaredMethod("drawLanding", float.class, float.class, float.class);
+                accLanding.setAccessible(true);
+            }
+            accLanding.invoke(acc, flown, acc.x, acc.y);
+        }catch(ReflectiveOperationException e){
+            throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * Has the game draw something once more with the catching brush in its hand (as capture does a building): every
+     * sprite with a map of that block goes to floatShots, at the layer it was drawn on.
+     */
+    private void catchDrawn(Block owner, Block shown, Building build, Runnable draw){
+        if(broken.contains(owner)) return;
+        Batch outer = Core.batch;
+        float delta = Time.delta, sclX = Draw.xscl, sclY = Draw.yscl, laser = mindustry.core.Renderer.laserOpacity;
+        boolean muted = LightTap.muted;
+        float zWas = Draw.z();
+        catching = layers.get(shown);
+        catchingBuild = build;
+        catchHeads = false;
+        catchAll = floatShots;
+        catchAlso = null;
+        shine = Gloss.of(shown);
+        Core.batch = catcher;
+        Time.delta = 0f;
+        LightTap.muted = true;
+        mindustry.core.Renderer.laserOpacity = 0f;
+        try{
+            Draw.reset();
+            draw.run();
+        }catch(Throwable t){
+            broken.add(owner);
+            Log.err("[mshaders] " + owner.name + " could not be drawn a second time for its normal maps; it is left out", t);
+        }finally{
+            Draw.zTransform();
+            Draw.reset();
+            Draw.blend();
+            Draw.shader();
+            Core.batch = outer;
+            Draw.z(zWas);
+            Draw.xscl = sclX;
+            Draw.yscl = sclY;
+            Time.delta = delta;
+            LightTap.muted = muted;
+            mindustry.core.Renderer.laserOpacity = laser;
+            catching = null;
+            catchingBuild = null;
+            catchAll = null;
+        }
     }
 
     private TextureRegion pick(TextureRegion[] of){
@@ -1528,13 +1731,16 @@ public class Surfaces{
         java.util.Arrays.fill(mapped, false);
         for(Block b : layers.keys()) if(b.id < mapped.length) mapped[b.id] = true;
         int drawn = 0;
+        noOther = Core.settings.getBool("mshaders-test-noalso", false);
         // (test: every building in the margin, as before)
         boolean clip = !Core.settings.getBool("mshaders-test-noclip", false);
         for(int x = x0; x <= x1; x++){
             for(int y = y0; y <= y1; y++){
                 Tile tile = Vars.world.tile(x, y);
                 Building build = tile == null ? null : tile.build;
-                if(build == null || build.tile != tile || build.block.id >= mapped.length || !mapped[build.block.id]) continue;
+                if(build == null || build.tile != tile || build.block.id >= mapped.length) continue;
+                // (a payload conveyor or holder with no map of its own, the building it carries may: capture then catches that alone)
+                if(!mapped[build.block.id] && otherDrawn(build) == null) continue;
                 // the same rule the game draws buildings by (BlockRenderer.drawBlocks): nothing that the fog of war hides
                 if(build.inFogTo(Vars.player.team()) && !build.wasVisible) continue;
                 // and, as the game does, nothing whose drawing reaches nowhere into the view (Block.clipSize): the margin
@@ -1568,7 +1774,12 @@ public class Surfaces{
     private boolean capture(Building build, boolean heads){
         Block block = build.block;
         ObjectMap<String, TextureRegion[]> of = layers.get(block);
+        Block other = otherDrawn(build);
+        // (a payload conveyor has no map of its own: only what rides on it)
+        if(of == null && other != null) of = noMaps;
         if(of == null || broken.contains(block)) return false;
+        catchAlso = other == null ? null : layers.get(other);
+        alsoShine = other == null ? 0f : Gloss.of(other);
         int had = shots.size + headShots.size;
         Batch outer = Core.batch;
         float delta = Time.delta, sclX = Draw.xscl, sclY = Draw.yscl;
@@ -1603,8 +1814,10 @@ public class Surfaces{
                 mindustry.core.Renderer.laserOpacity = laser;
             }
         }catch(Throwable t){
-            broken.add(block);
-            Log.err("[mshaders] " + block.name + " could not be drawn a second time for its normal maps; it is left out", t);
+            // (a payload conveyor has nothing of its own to fail: what it carries did)
+            Block failed = of == noMaps && other != null ? other : block;
+            broken.add(failed);
+            Log.err("[mshaders] " + failed.name + " could not be drawn a second time for its normal maps; it is left out", t);
         }finally{
             if(telling != null){
                 Log.info("[mshaders] caught from @ (maps: @):@", block.name, of.keys().toSeq().toString(","), telling);
@@ -1621,17 +1834,63 @@ public class Surfaces{
             mindustry.core.Renderer.laserOpacity = laser;
             catching = null;
             catchingBuild = null;
+            catchAlso = null;
+            // (a payload's drawing that failed half way leaves the game's layer remapping on: BuildPayload.draw)
+            Draw.zTransform();
         }
         return shots.size + headShots.size > had;
+    }
+
+    /** A map set with nothing in it: for a building that has none, drawn again for what it carries. */
+    private static final ObjectMap<String, TextureRegion[]> noMaps = new ObjectMap<>();
+    /**
+     * The maps of another block that the one being drawn again draws whole (caught looks there second), and how glossy
+     * that block is. (The accelerator's printed core is drawn in the accent colour as strong as the accelerator is warm:
+     * unpowered it fades out, and its map with it - the usual rule for faint sprites.)
+     */
+    private ObjectMap<String, TextureRegion[]> catchAlso;
+    private float alsoShine;
+    /** (test: mshaders-test-noalso - as before otherDrawn, to compare) */
+    private boolean noOther;
+
+    /**
+     * Another block with maps that this building draws whole as part of itself, or null. A building riding a payload
+     * conveyor or router, or held by a payload block (loader, unloader, constructor, assembler, mass driver,
+     * deconstructor...): the game has the holder draw it (BuildPayload.draw at blockOver), so its sprites were looked up
+     * in the holder's maps and dropped - flat, or with the holder's arrows' relief under it. And the core an
+     * interplanetary accelerator has built (printed over it, Accelerator.AcceleratorBuild.draw), or is launching.
+     */
+    private Block otherDrawn(Building build){
+        if(noOther) return null;
+        mindustry.world.blocks.payloads.Payload p = null;
+        if(build instanceof mindustry.world.blocks.payloads.PayloadConveyor.PayloadConveyorBuild pcb) p = pcb.item;
+        else if(build instanceof mindustry.world.blocks.payloads.PayloadBlock.PayloadBlockBuild<?> pb) p = pb.payload;
+        else if(build instanceof mindustry.world.blocks.campaign.Accelerator.AcceleratorBuild acc && (acc.progress >= 0.999f || acc.launching)){
+            Block core = ((mindustry.world.blocks.campaign.Accelerator)acc.block).launchBlock;
+            return core != null && layers.containsKey(core) && !broken.contains(core) ? core : null;
+        }
+        return p instanceof mindustry.world.blocks.payloads.BuildPayload bp && layers.containsKey(bp.block()) && !broken.contains(bp.block()) ? bp.block() : null;
     }
 
     /** A sprite the game has just laid down (Catcher): if it has a map, noted to be laid down in its place. */
     private void caught(TextureRegion region, float x, float y, float originX, float originY, float width, float height, float rotation,
                         float z, float colour, Blending blend){
         if(catching == null || !(region instanceof TextureAtlas.AtlasRegion named) || named.name == null) return;
-        if(telling != null) telling.append(' ').append(named.name).append(catching.containsKey(named.name) ? "*" : "").append('@').append(Strings.autoFixed(z, 2))
+        if(telling != null) telling.append(' ').append(named.name).append(catching.containsKey(named.name) ? "*" : catchAlso != null && (catchAlso.containsKey(named.name) || named.name.endsWith("-full") && catchAlso.containsKey(named.name.substring(0, named.name.length() - 5))) ? "**" : "").append('@').append(Strings.autoFixed(z, 2))
             .append(blend != null && blend != Blending.normal ? "+blend" : "").append((Float.floatToRawIntBits(colour) >>> 24 & 0xff) < 128 ? "+faint" : "");
         TextureRegion[] pair = catching.get(named.name);
+        float gloss = shine;
+        boolean other = false;
+        // another block drawn by this one (catchAlso): the building it carries as payload, the core an accelerator holds
+        if(pair == null && catchAlso != null){
+            pair = catchAlso.get(named.name);
+            // (a block's whole icon, "<sprite>-full": the size of its sprite, the same relief)
+            if(pair == null && named.name.endsWith("-full")) pair = catchAlso.get(named.name.substring(0, named.name.length() - 5));
+            if(pair != null){
+                gloss = alsoShine;
+                other = true;
+            }
+        }
         if(pair == null){
             coverMade(named, x, y, originX, originY, width, height, rotation, z, blend);
             return;
@@ -1645,7 +1904,8 @@ public class Surfaces{
         TextureRegion map = pair[first] != null ? pair[first] : pair[1 - first];
         if(map == null) return;
         // the buildings' picture is laid on just below the turret layer (Scene: shapePass), the heads' just above it
-        Seq<Shot> into = z < Layer.turret - 1f ? below : catchHeads && z <= Layer.turret + headPassOffset ? headShots : null;
+        // (something drawn far above the blocks - a core coming down, a building a unit carries: all into its own list)
+        Seq<Shot> into = catchAll != null ? catchAll : z < Layer.turret - 1f ? below : catchHeads && z <= Layer.turret + headPassOffset ? headShots : null;
         if(into == null) return;
         Shot shot = spare.isEmpty() ? new Shot() : spare.pop();
         shot.map = map;
@@ -1657,7 +1917,7 @@ public class Surfaces{
         shot.height = height;
         shot.degrees = rotation;
         shot.z = z;
-        shot.shine = shine;
+        shot.shine = gloss;
         into.add(shot);
         if(into == below && z > Layer.blockOver + 0.06f && z < Layer.blockOver + 0.5f){
             Shot copy = spare.isEmpty() ? new Shot() : spare.pop();
@@ -1670,7 +1930,7 @@ public class Surfaces{
             copy.height = height;
             copy.degrees = rotation;
             copy.z = z;
-            copy.shine = shine;
+            copy.shine = gloss;
             overArms.add(copy);
         }
         // (test: mshaders-test-mapcheck - the sprite and its map side by side, drawn over the next frame)
@@ -1719,13 +1979,18 @@ public class Surfaces{
 
     /** The maps of those sprites, in the order of their layers as the game sorts them, each where its sprite was. */
     private void lay(Seq<Shot> list){
+        lay(list, 0f);
+    }
+
+    /** The same, with this much added to blue: how much of each map to lay (fadeBlue), 0 for all of it. */
+    private void lay(Seq<Shot> list, float fade){
         sortByLayer(list);
         for(int i = 0; i < list.size; i++){
             Shot s = list.get(i);
             // The angle rides along as a colour: red = cosine, green = sine (0..1); blue says which way the sprite is
             // mirrored (0, 1/4 = left-right, 1/2 = up-down, 3/4 = both); alpha = how glossy the block is. Read back in
             // mshaders-normals.frag.
-            Draw.color(Mathf.cosDeg(s.degrees) * 0.5f + 0.5f, Mathf.sinDeg(s.degrees) * 0.5f + 0.5f, (s.width < 0f ? 0.25f : 0f) + (s.height < 0f ? 0.5f : 0f), s.shine);
+            Draw.color(Mathf.cosDeg(s.degrees) * 0.5f + 0.5f, Mathf.sinDeg(s.degrees) * 0.5f + 0.5f, (s.width < 0f ? 0.25f : 0f) + (s.height < 0f ? 0.5f : 0f) + fade, s.shine);
             Draw.rect(s.map, s.x + s.width / 2f, s.y + s.height / 2f, s.width, s.height, s.originX, s.originY, s.degrees);
         }
     }

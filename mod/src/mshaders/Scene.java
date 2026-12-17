@@ -779,7 +779,8 @@ public class Scene{
             FloatSeq unitLayers = surfaces.collectUnits();
             for(int i = 0; i < unitLayers.size; i++){
                 float layer = unitLayers.get(i);
-                int key = Math.round(layer * 10f);
+                // (by thousandths: a carrier's load has a pass of its own between the tenths the units are shaded at)
+                int key = Math.round(layer * 1000f);
                 Runnable pass = unitShapePasses.get(key);
                 if(pass == null) unitShapePasses.put(key, pass = Clock.timed("unitshape", () -> unitShapePass(layer)));
                 Draw.draw(layer + Surfaces.unitPassOffset, pass);
