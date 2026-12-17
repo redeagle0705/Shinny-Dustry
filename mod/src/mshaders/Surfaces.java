@@ -1865,7 +1865,8 @@ public class Surfaces{
         mindustry.world.blocks.payloads.Payload p = null;
         if(build instanceof mindustry.world.blocks.payloads.PayloadConveyor.PayloadConveyorBuild pcb) p = pcb.item;
         else if(build instanceof mindustry.world.blocks.payloads.PayloadBlock.PayloadBlockBuild<?> pb) p = pb.payload;
-        else if(build instanceof mindustry.world.blocks.campaign.Accelerator.AcceleratorBuild acc && (acc.progress >= 0.999f || acc.launching)){
+        // (half printed only with the mod's print, bottom up: the game's own prints a diamond from the edges in)
+        else if(build instanceof mindustry.world.blocks.campaign.Accelerator.AcceleratorBuild acc && (acc.progress >= 0.999f || acc.launching || acc.progress > 0.001f && ConstructFx.blocksActive())){
             Block core = ((mindustry.world.blocks.campaign.Accelerator)acc.block).launchBlock;
             return core != null && layers.containsKey(core) && !broken.contains(core) ? core : null;
         }
@@ -1898,7 +1899,14 @@ public class Surfaces{
         // laid on as light (glow, heat: another blending) or see-through (a shadow, the fading second copy of a spinning
         // sprite): not the surface
         if(blend != null && blend != Blending.normal) return;
-        if((Float.floatToRawIntBits(colour) >>> 24 & 0xff) < 128) return;
+        // The core an accelerator prints over itself (AcceleratorBuild.draw at Layer.blockBuilding, the block-build
+        // shader): drawn in the accent colour as strong as the accelerator is warm, but that only tints the blueprint -
+        // what is printed is whole, powered or not. Printed from the bottom up (the mod's print, ConstructFx): the map
+        // only that far.
+        float printed = 1f;
+        if(other && catchingBuild instanceof mindustry.world.blocks.campaign.Accelerator.AcceleratorBuild acc && !acc.launching) printed = Mathf.clamp(acc.progress);
+        else if((Float.floatToRawIntBits(colour) >>> 24 & 0xff) < 128) return;
+        if(printed <= 0.001f) return;
         // (a factory's top gone see-through under the cursor: TopPeek - its shading would stay with no top under it)
         if(TopPeek.hidesMap(catchingBuild, region)) return;
         TextureRegion map = pair[first] != null ? pair[first] : pair[1 - first];
@@ -1918,6 +1926,14 @@ public class Surfaces{
         shot.degrees = rotation;
         shot.z = z;
         shot.shine = gloss;
+        if(printed < 0.999f){
+            // the bottom of the map (v2 is the bottom edge of a region), over the bottom of the sprite
+            shot.cut.set(map);
+            shot.cut.set(map.u, map.v2 - (map.v2 - map.v) * printed, map.u2, map.v2);
+            shot.map = shot.cut;
+            shot.height *= printed;
+            shot.originY = shot.height / 2f;
+        }
         into.add(shot);
         if(into == below && z > Layer.blockOver + 0.06f && z < Layer.blockOver + 0.5f){
             Shot copy = spare.isEmpty() ? new Shot() : spare.pop();

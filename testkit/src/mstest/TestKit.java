@@ -1749,7 +1749,7 @@ public class TestKit extends Mod{
                     }else line("  " + holder.name + " holds no payloads");
                 }
                 case "accel" -> {
-                    // accel=DX:DY@P: an interplanetary accelerator DX,DY tiles from the core, its core built that far (P,
+                    // accel=DX:DY@P[@HEAT]: an interplanetary accelerator DX,DY tiles from the core, its core built that far (P,
                     // 1 = done: the core sits printed over it); accel=launch@F: the last one placed launching, held F of
                     // the way (past 0.65 the core is in the air)
                     String[] a = v.split("@");
@@ -1776,7 +1776,8 @@ public class TestKit extends Mod{
                     t.setBlock(Blocks.interplanetaryAccelerator, team, 0);
                     if(Vars.world.build(t.x, t.y) instanceof mindustry.world.blocks.campaign.Accelerator.AcceleratorBuild acc){
                         acc.progress = a.length > 1 ? Float.parseFloat(a[1]) : 1f;
-                        acc.heat = 1f;
+                        // (accel=DX:DY@P@HEAT: how warm it is - unpowered it cools to 0)
+                        acc.heat = a.length > 2 ? Float.parseFloat(a[2]) : 1f;
                         accelPlaced = acc;
                         line("  accelerator at " + t.x + "," + t.y + ", core " + acc.progress);
                     }
