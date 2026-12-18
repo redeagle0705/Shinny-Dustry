@@ -1782,6 +1782,22 @@ public class TestKit extends Mod{
                         line("  accelerator at " + t.x + "," + t.y + ", core " + acc.progress);
                     }
                 }
+                case "contentlist" -> {
+                    // contentlist=PATH: the Serpulo buildings and units (shown, not hidden) to a text file, one a line:
+                    // block NAME CATEGORY SIZE / unit NAME KIND - for the sheet of what has no normal map yet
+                    var serpulo = mindustry.content.Planets.serpulo;
+                    var out = new StringBuilder();
+                    for(var b : Vars.content.blocks()){
+                        if(!b.hasBuilding() || b.isHidden() || !b.isOnPlanet(serpulo) || !b.isVisible()) continue;
+                        out.append("block ").append(b.name).append(' ').append(b.category).append(' ').append(b.size).append('\n');
+                    }
+                    for(var u : Vars.content.units()){
+                        if(u.isHidden() || !u.isOnPlanet(serpulo)) continue;
+                        out.append("unit ").append(u.name).append(' ').append(u.constructor.get().getClass().getSimpleName()).append('\n');
+                    }
+                    Core.files.absolute(v).writeString(out.toString());
+                    line("  content list written to " + v);
+                }
                 case "freeze" -> freeze = Boolean.parseBoolean(v);
                 case "jam" -> {
                     // jam=true: every unit factory of the team makes its first unit at once (the team cheats: no power,
