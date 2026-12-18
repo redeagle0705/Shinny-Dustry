@@ -809,6 +809,13 @@ public class TestKit extends Mod{
             switch(k){
                 case "ui" -> Vars.disableUI = !Boolean.parseBoolean(v);
                 case "fx" -> fx = Boolean.parseBoolean(v);
+                // clearfx=true: the effects on screen removed (a crawling unit's dust hides it)
+                case "clearfx" -> {
+                    var gone = new arc.struct.Seq<mindustry.gen.Drawc>();
+                    for(var d : mindustry.gen.Groups.draw) if(d instanceof mindustry.gen.EffectState) gone.add(d);
+                    gone.each(mindustry.gen.Drawc::remove);
+                    line("  effects removed: " + gone.size);
+                }
                 case "pdfx" -> pdEvery = Float.parseFloat(v);
                 case "hurt" -> {
                     String[] names = v.split("[+]");

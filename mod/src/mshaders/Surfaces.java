@@ -96,12 +96,13 @@ import mindustry.world.draw.*;
  *                     knee) and the lower (knee to foot; -leg serves for both when the game has no -leg-base) - each
  *                     drawn pointing right and stretched along its length, mirrored across it for the legs of one side -
  *                     the foot, the knee, where a leg meets the body, and the base the body sits on.
+ *   <unit>-segment0, -segment1...   for a unit that crawls (latum, renale: UnitType.drawCrawl): each piece of its
+ *                     tail, pointing up like the body and turned the way the game turns that piece.
  * The cell in the team's colour needs none: it lies on the body and takes the body's shading. A weapon without a map
  * of its own does NOT take the body's shading: it is a thing of its own lying on the body, so its shape is cut out of
  * the body's map and it keeps the look the game gives it. Units move about on
  * several layers, later than the buildings, so their maps go into a picture of their own, once per layer the game
- * draws such units on ({@link #collectUnits}, {@link #drawUnits}). Not done yet: units made of segments, and a unit
- * carried as a payload.
+ * draws such units on ({@link #collectUnits}, {@link #drawUnits}).
  */
 public class Surfaces{
     /** The two kinds of picture, and the folders they are looked for in. */
@@ -214,6 +215,8 @@ public class Surfaces{
         TextureRegion[] foot, legBase, joint, jointBase;
         /** One per weapon of the unit type, in the order of the unit's mounts. */
         TextureRegion[][] weapons;
+        /** Units that crawl (UnitType.drawCrawl): one per piece of the tail, UnitType.segments of them. */
+        TextureRegion[][] segments;
         /** How glossy the unit is as a whole (Gloss.of). */
         float gloss;
     }
@@ -678,10 +681,11 @@ public class Surfaces{
     /**
      * The sprites of a unit that can have a picture: body, leg and hip (two-legged units; the leg is also the upper part
      * of a leg of a unit on many legs, the hip its base), treads (tanks), foot, lower leg, knee and the knee where a leg
-     * meets the body (units on many legs), then one per weapon.
+     * meets the body (units on many legs), then one per weapon, then one per piece of a crawling unit's tail.
      */
     private static String[] unitSprites(UnitType type){
-        String[] names = new String[unitWeapons + type.weapons.size];
+        // (the game loads the pieces for every type, UnitType.segments of them; only crawling units draw them)
+        String[] names = new String[unitWeapons + type.weapons.size + Math.max(type.segments, 0)];
         names[0] = type.name;
         names[1] = type.name + "-leg";
         names[2] = type.name + "-base";
@@ -691,6 +695,7 @@ public class Surfaces{
         names[6] = type.name + "-joint";
         names[7] = type.name + "-joint-base";
         for(int i = 0; i < type.weapons.size; i++) names[unitWeapons + i] = type.weapons.get(i).name;
+        for(int i = 0; i < type.segments; i++) names[unitWeapons + type.weapons.size + i] = type.name + "-segment" + i;
         return names;
     }
 
@@ -805,12 +810,15 @@ public class Surfaces{
             UnitLook look = looks.get(type, () -> {
                 UnitLook made = new UnitLook();
                 made.weapons = new TextureRegion[type.weapons.size][];
+                made.segments = new TextureRegion[Math.max(type.segments, 0)][];
                 made.gloss = Gloss.of(type);
                 return made;
             });
             int slot = unitSlots.get(i);
+            // (past the weapons: the pieces of a crawling unit's tail)
+            int segment = slot - unitWeapons - look.weapons.length;
             TextureRegion[] of = slot == 0 ? look.body : slot == 1 ? look.leg : slot == 2 ? look.hip : slot == 3 ? look.treads : slot == 4 ? look.foot
-                : slot == 5 ? look.legBase : slot == 6 ? look.joint : slot == 7 ? look.jointBase : look.weapons[slot - unitWeapons];
+                : slot == 5 ? look.legBase : slot == 6 ? look.joint : slot == 7 ? look.jointBase : segment >= 0 ? look.segments[segment] : look.weapons[slot - unitWeapons];
             if(of == null){
                 of = new TextureRegion[2];
                 if(slot == 0) look.body = of;
@@ -821,6 +829,7 @@ public class Surfaces{
                 else if(slot == 5) look.legBase = of;
                 else if(slot == 6) look.joint = of;
                 else if(slot == 7) look.jointBase = of;
+                else if(segment >= 0) look.segments[segment] = of;
                 else look.weapons[slot - unitWeapons] = of;
             }
             of[unitKinds.get(i)] = regions[unitWhich.get(i)];
@@ -902,8 +911,9 @@ public class Surfaces{
             // (legs reach well beyond the body: a toxopid's feet are some ten tiles out)
             if(unit instanceof Legsc) reach = Math.max(reach, unit.type.legLength * 1.5f + 16f);
             if(unit.x + reach < view.x || unit.x - reach > view.x + view.width || unit.y + reach < view.y || unit.y - reach > view.y + view.height) continue;
-            // nothing the fog of war hides (UnitType.draw); units made of segments are drawn piece by piece - not yet
-            if(!unit.isValid() || unit.inFogTo(Vars.player.team()) || unit instanceof Crawlc || unit instanceof Segmentc) continue;
+            // nothing the fog of war hides (UnitType.draw); units made of segments (Segmentc: none in the game itself) are
+            // drawn on a layer of their own per piece - not yet
+            if(!unit.isValid() || unit.inFogTo(Vars.player.team()) || unit instanceof Segmentc) continue;
             units.add(unit);
             float pass = passOf(layerOf(unit));
             if(!unitLayers.contains(pass)) unitLayers.add(pass);
@@ -1060,7 +1070,7 @@ public class Surfaces{
         if(unit == null || unit.type == null || !looks.containsKey(unit.type) || units.contains(unit, true)) return;
         float reach = Math.max(unit.hitSize * 2f, 16f) + 8f;
         if(unit.x + reach < view.x || unit.x - reach > view.x + view.width || unit.y + reach < view.y || unit.y - reach > view.y + view.height) return;
-        if(unit instanceof Crawlc || unit instanceof Segmentc) return;
+        if(unit instanceof Segmentc) return;
         carried.put(unit, z);
         units.add(unit);
         float pass = passOf(z);
@@ -1584,10 +1594,53 @@ public class Surfaces{
             if(unit instanceof Tankc) layer(pick(look.treads), unit.x, unit.y, false, false, turn);
             return;
         }
-        // weapons the game draws below the body, the body, then the weapons on it
+        // weapons the game draws below the body, the tail of a crawling unit, the body, then the weapons on it
         drawWeapons(unit, look, x, y, true);
-        if(type.drawBody) layer(pick(look.body), x, y, false, false, turn);
+        boolean tail = unit instanceof Crawlc crawl && drawCrawl(unit, crawl, look);
+        if(type.drawBody){
+            TextureRegion body = pick(look.body);
+            // (no map of its own over a tail that has one: the body's sprite empties the tail's picture where it lies on it)
+            if(body == null && tail) cut(type.region, x, y, turn);
+            else layer(body, x, y, false, false, turn);
+        }
         drawWeapons(unit, look, x, y, false);
+    }
+
+    /**
+     * UnitType.drawCrawl(), the tail of a crawling unit (latum, renale): its pieces one after the other, each swaying
+     * sideways (a sine of the crawl time, each piece a little later) and turned part of the way from where the tail last
+     * pointed (segmentRot) to where the unit looks - the first piece wholly the former, the last the latter. The game
+     * draws them on the unit's own layer, before the body. A piece without a map of its own empties the picture where
+     * its sprite lies (it covers the pieces before it, as in the game).
+     * @return whether any piece has a map
+     */
+    private boolean drawCrawl(Unit unit, Crawlc crawl, UnitLook look){
+        UnitType type = unit.type;
+        int n = Math.min(type.segments, look.segments.length);
+        boolean any = false;
+        for(int i = 0; i < n; i++) any |= pick(look.segments[i]) != null;
+        if(!any) return false;
+        // (units made of segments are left out: collectUnits)
+        float time = crawl.crawlTime();
+        for(int i = 0; i < n; i++){
+            float sway = Mathf.sin(time + i * type.segmentPhase, type.segmentScl, type.segmentMag);
+            // (one piece alone: the game divides by nothing there; taken as the first)
+            float rot = Mathf.slerp(crawl.segmentRot(), unit.rotation, type.segments > 1 ? i / (type.segments - 1f) : 0f);
+            float px = unit.x + Angles.trnsx(rot, sway), py = unit.y + Angles.trnsy(rot, sway);
+            TextureRegion map = pick(look.segments[i]);
+            if(map != null) layer(map, px, py, false, false, rot - 90f);
+            else if(type.segmentRegions != null && i < type.segmentRegions.length) cut(type.segmentRegions[i], px, py, rot - 90f);
+        }
+        return true;
+    }
+
+    /** A sprite of the game without a map, drawn exactly where the game draws it, emptying the picture there. */
+    private void cut(TextureRegion sprite, float x, float y, float degrees){
+        if(sprite == null || !sprite.found() || cutState == null) return;
+        cutState.run();
+        Draw.color();
+        Draw.rect(sprite, x, y, sprite.width * sprite.scl(), sprite.height * sprite.scl(), degrees);
+        layState.run();
     }
 
     private final arc.math.geom.Vec2 hip = new arc.math.geom.Vec2(), back = new arc.math.geom.Vec2();
