@@ -21,6 +21,10 @@ uniform vec2 u_tiles;        // size of the map in tiles; 0 = no such picture, e
 uniform sampler2D u_ores;    // the game's sprite sheet with the ore sprites on it
 uniform vec2 u_sheet;        // its size in pixels; 0 = none, the ores are shaded as part of the ground
 uniform float u_oreSize;     // how many pixels across an ore sprite is (it covers one tile)
+uniform sampler2D u_edges;   // FloorFx.edges: one texel per tile (floor id, whether an edge lies on it, blend id), and
+                             // below the map a table of where each floor's edge sprite is on u_ores
+uniform vec2 u_edgeSize;     // its size in texels; 0 = none, every pixel takes the look of its own tile
+uniform vec2 u_edgeSheet;    // size of the sheet the edge sprites are on, in pixels
 
 uniform vec2 u_campos;       // world position of the lower-left screen corner
 uniform vec2 u_resolution;   // camera size in world units (1 tile = 8)
@@ -387,6 +391,56 @@ float oreOn(vec2 world, vec4 bytes){
     return smoothstep(0.5, 0.9, texture2D(u_ores, (corner + vec2(f.x, 1.0 - f.y) * u_oreSize) / u_sheet).a);
 }
 
+
+// ---- edges of other floors ----
+// Where two floors meet the game draws, over the tile of the one with the lower blend id, the matching part of the
+// other's "-edge" sprite (Floor.drawEdges). Such a pixel shows the other floor, so it takes that floor's look.
+
+vec4 edgeBytes(vec2 tile){
+    return floor(texture2D(u_edges, (tile + 0.5) / u_edgeSize) * 255.0 + 0.5);
+}
+
+// Where floor id's edge sprite is on the sheet (its corner, in pixels, first row on top); x < 0 = it has none there.
+vec2 edgeSprite(float id){
+    vec2 at = vec2(mod(id, u_tiles.x), u_tiles.y + floor(id / u_tiles.x));
+    vec4 b = edgeBytes(at);
+    if(b.r < 31.5) return vec2(-1.0);
+    return vec2(mod(b.r, 32.0) * 256.0 + b.g, b.b * 256.0 + b.a);
+}
+
+// The tile whose floor shows at this place: its own, or the neighbour whose edge is drawn over it here.
+vec2 shownTile(vec2 world){
+    vec2 here = floor((world + 4.0) / 8.0);
+    vec4 me = edgeBytes(here);
+    // (green: 64 = an edge lies on this tile)
+    if(mod(floor(me.g / 64.0), 2.0) < 0.5) return here;
+    float myId = me.r + mod(me.g, 64.0) * 256.0, myBlend = me.b * 256.0 + me.a;
+    bool mineNone = edgeSprite(myId).x < 0.0;
+    vec2 f = fract((world + 4.0) / 8.0);
+    vec2 best = here;
+    float bestBlend = -1.0;
+    for(int i = 0; i < 9; i++){
+        vec2 d = vec2(float(i - (i / 3) * 3) - 1.0, float(i / 3) - 1.0);
+        if(i == 4) continue;
+        vec2 n = here + d;
+        if(n.x < 0.0 || n.y < 0.0 || n.x > u_tiles.x - 0.5 || n.y > u_tiles.y - 0.5) continue;
+        vec4 nb = edgeBytes(n);
+        // (green: 128 = this floor draws its edges out, in this layer)
+        if(nb.g < 127.5) continue;
+        float id = nb.r + mod(nb.g, 64.0) * 256.0, blend = nb.b * 256.0 + nb.a;
+        if(abs(id - myId) < 0.5 || !(blend > myBlend || mineNone) || blend < bestBlend) continue;
+        vec2 sprite = edgeSprite(id);
+        if(sprite.x < 0.0) continue;
+        // the part of the 3x3 sprite: column 1 - d.x, row 1 + d.y counted from the top (Floor.edge); 32 pixels a part
+        vec2 p = sprite + (vec2(1.0 - d.x, 1.0 + d.y) + vec2(f.x, 1.0 - f.y)) * 32.0;
+        if(texture2D(u_ores, p / u_edgeSheet).a > 0.5){
+            best = n;
+            bestBlend = blend;
+        }
+    }
+    return best;
+}
+
 // The ice (kind 8): as mshaders-ice.frag does it, step for step - depth, cracks, sheen, frost, the mirror.
 vec3 iceLook(vec3 color, vec2 world, vec2 eye, float t){
     // depth: thicker, bluer ice in broad patches
@@ -434,6 +488,12 @@ void main(){
     // the edge of one of these floors lying over a tile of another floor, which is drawn as it is
     vec4 bytes = u_tiles.x > 0.5 ? tileBytes(world) : vec4(0.0);
     float kind = floor(bytes.r / 16.0 + 0.01);
+    // where the edge of a neighbouring floor is drawn over this tile, the pixel takes that floor's look (the ore, drawn
+    // over the edges, stays the tile's own)
+    if(u_edgeSize.x > 0.5 && u_edgeSheet.x > 0.5){
+        vec2 shown = shownTile(world);
+        if(any(notEqual(shown, floor((world + 4.0) / 8.0)))) kind = kindAt(shown * 8.0);
+    }
     bool hot = kind > 5.5 && kind < 6.5;
     bool ice = kind > 7.5 && kind < 8.5;
     // An ore is drawn with its floor, into this layer. How much of this pixel is ore:

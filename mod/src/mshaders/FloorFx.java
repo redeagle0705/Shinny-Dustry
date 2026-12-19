@@ -4,7 +4,9 @@ import arc.*;
 import arc.graphics.*;
 import arc.graphics.Texture.*;
 import arc.graphics.g2d.*;
+import arc.graphics.g2d.TextureAtlas.*;
 import arc.math.*;
+import arc.math.geom.*;
 import arc.struct.*;
 import arc.util.*;
 import mindustry.*;
@@ -192,6 +194,8 @@ public class FloorFx{
                 }
             }
         }
+        // (which floors are in this layer decides which edges the game draws: the picture of edges is made anew)
+        if(changed) layersChanged = true;
         if(changed && ShaderMod.inWorld()) Vars.renderer.blocks.floor.reload();
     }
 
@@ -273,6 +277,8 @@ public class FloorFx{
         texture = new Texture(pixmap);
         texture.setFilter(TextureFilter.nearest, TextureFilter.nearest);
         dirty = false;
+        layersChanged = false;
+        rebuildEdges(w, h);
     }
 
     private void changed(Tile tile){
@@ -282,11 +288,122 @@ public class FloorFx{
             pixmap.set(tile.x, tile.y, now);
             dirty = true;
         }
+        // the edges: this tile's own texel, and whether it and the eight round it have an edge drawn over them
+        if(edgePix != null){
+            for(int dx = -1; dx <= 1; dx++){
+                for(int dy = -1; dy <= 1; dy++){
+                    Tile t = Vars.world.tile(tile.x + dx, tile.y + dy);
+                    if(t == null) continue;
+                    int v = edgeValue(t);
+                    if(edgePix.get(t.x, t.y) != v){
+                        edgePix.set(t.x, t.y, v);
+                        edgeDirty = true;
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- edges ----
+    // Where two floors meet, the game draws the edge of one over the tile of the other (Floor.drawEdges): the floor
+    // whose blend id is higher reaches into its neighbour with the matching part of its "-edge" sprite (3x3 parts of a
+    // tile each; the middle one is the floor's own tile). The shader went by the tile alone, so such an edge took the
+    // look of the tile under it: a strip of grass along the border with no wind and no blades standing, sand with no
+    // ripples, and the look stopped short at the tile line (the maker: "the effect does not reach the middle, the
+    // corners are left half done"). Now the shader works out, as the game does, which neighbour's edge covers each
+    // pixel - reading that edge sprite's alpha there - and gives the pixel that floor's look.
+    //
+    // One more picture, one texel per tile (on top of the rows of the map, a table of the floors):
+    //   tile texel  red = floor id (low 8 bits); green = floor id (high 6 bits) | 64 if an edge lies on this tile |
+    //               128 if this floor draws its edges out here (Floor.drawEdgeOut, and it is in this layer: the game
+    //               draws an edge only between floors of the same layer); blue, alpha = its blend id + 1 (realBlendId)
+    //   table texel (floor id i at x = i % width, y = height + i / width): red = 32 if the floor has edge sprites on
+    //               the sheet | x of the edge sprite (high 5 bits); green = x (low 8 bits); blue, alpha = y
+    private Pixmap edgePix;
+    private Texture edgeTex;
+    private boolean edgeDirty, layersChanged;
+    /** by floor id: x << 16 | y of the floor's edge sprite on the ore sheet, -1 = none there */
+    private int[] edgeAt = {};
+
+    private int edgeValue(Tile tile){
+        Floor floor = tile.floor();
+        int id = floor.id;
+        boolean out = floor.drawEdgeOut && floor.cacheLayer == layer;
+        int blend = Mathf.clamp(floor.realBlendId(tile) + 1, 0, 65535);
+        boolean covered = false;
+        for(Point2 p : Geometry.d8){
+            Tile n = tile.nearby(p);
+            if(n == null || n.floor() == floor) continue;
+            Floor other = n.floor();
+            if(!other.drawEdgeOut || other.cacheLayer != floor.cacheLayer || edgeAt.length <= other.id || edgeAt[other.id] < 0) continue;
+            int otherBlend = Mathf.clamp(other.realBlendId(n) + 1, 0, 65535);
+            if(otherBlend > blend || edgeAt.length <= id || edgeAt[id] < 0){
+                covered = true;
+                break;
+            }
+        }
+        int g = (id >> 8 & 63) | (covered ? 64 : 0) | (out ? 128 : 0);
+        return (id & 0xff) << 24 | g << 16 | (blend >> 8) << 8 | (blend & 0xff);
+    }
+
+    /** Where the edge sprite of each floor is on the ore sheet (the sprite of its blend group, as Floor.edges does). */
+    private void findEdges(){
+        edgeAt = new int[Vars.content.blocks().size];
+        java.util.Arrays.fill(edgeAt, -1);
+        if(oreSheet == null) return;
+        int found = 0;
+        for(Block block : Vars.content.blocks()){
+            if(!(block instanceof Floor floor) || floor.blendGroup == null) continue;
+            AtlasRegion region = Core.atlas.find(floor.blendGroup.name + "-edge");
+            if(region == null || !region.found() || region.texture != oreSheet || region.width != 96 || region.height != 96) continue;
+            int x = region.getX(), y = region.getY();
+            if(x >= 8192 || y >= 65536) continue;
+            edgeAt[block.id] = x << 16 | y;
+            found++;
+        }
+        Log.info("[mshaders] floor edges: @ floor(s) with an edge sprite on the sheet", found);
+    }
+
+    private void rebuildEdges(int w, int h){
+        if(edgeTex != null) edgeTex.dispose();
+        if(edgePix != null) edgePix.dispose();
+        edgeTex = null;
+        edgePix = null;
+        try{
+            findEdges();
+            int n = Vars.content.blocks().size, rows = (n + w - 1) / w;
+            edgePix = new Pixmap(w, h + rows);
+            for(Tile tile : Vars.world.tiles) edgePix.set(tile.x, tile.y, edgeValue(tile));
+            for(int i = 0; i < n; i++){
+                int at = edgeAt[i];
+                int v = at < 0 ? 0 : (32 | (at >>> 16) >> 8) << 24 | ((at >>> 16) & 0xff) << 16 | ((at & 0xffff) >> 8) << 8 | (at & 0xff);
+                edgePix.set(i % w, h + i / w, v);
+            }
+            edgeTex = new Texture(edgePix);
+            edgeTex.setFilter(TextureFilter.nearest, TextureFilter.nearest);
+            edgeDirty = false;
+        }catch(Throwable t){
+            Log.err("[mshaders] floor edges keep the look of the tile under them", t);
+            if(edgePix != null) edgePix.dispose();
+            edgePix = null;
+            edgeTex = null;
+        }
+    }
+
+    /** @return the picture of edges (call after {@link #kinds()}); null = none */
+    Texture edges(){
+        if(edgeTex != null && edgeDirty){
+            // (an upload binds it to the active unit: to 4, where the ground shader puts it)
+            Gl.activeTexture(Gl.texture4);
+            edgeTex.draw(edgePix);
+            edgeDirty = false;
+        }
+        return edgeTex;
     }
 
     /** @return the picture of kinds, brought up to date; null when there is no world */
     Texture kinds(){
-        if(texture == null || pixmap.width != Vars.world.width() || pixmap.height != Vars.world.height()) rebuild();
+        if(texture == null || layersChanged || pixmap.width != Vars.world.width() || pixmap.height != Vars.world.height()) rebuild();
         if(texture != null && dirty){
             // an upload binds the picture to the active texture unit: to 2, where the ground shader puts it anyway (on
             // whichever unit happened to be active it could take the place of another effect's picture for the frame)
@@ -386,6 +503,9 @@ public class FloorFx{
                 ores.bind(3);
                 plainOres(3, ores);
             }
+            // (the hidden setting is for comparing: off = an edge takes the look of the tile under it, as it did)
+            Texture edges = ores == null || !Core.settings.getBool("mshaders-floor-edges", true) ? null : owner.edges();
+            if(edges != null) edges.bind(4);
             super.apply(); // u_campos, u_resolution, u_time, u_noise; ends with texture unit 0 active
             Gl.activeTexture(Gl.texture0);
             if(hasUniform("u_kinds")) setUniformi("u_kinds", 2);
@@ -395,6 +515,9 @@ public class FloorFx{
             boolean lift = ores != null && Core.settings.getBool("mshaders-ore-lift", true);
             if(hasUniform("u_sheet")) setUniformf("u_sheet", lift ? ores.width : 0f, lift ? ores.height : 0f);
             if(hasUniform("u_oreSize")) setUniformf("u_oreSize", owner.oreSize);
+            if(hasUniform("u_edges")) setUniformi("u_edges", 4);
+            if(hasUniform("u_edgeSize")) setUniformf("u_edgeSize", edges == null ? 0f : edges.width, edges == null ? 0f : edges.height);
+            if(hasUniform("u_edgeSheet")) setUniformf("u_edgeSheet", ores == null ? 0f : ores.width, ores == null ? 0f : ores.height);
             for(Kind kind : owner.kinds){
                 if(hasUniform(kind.uniform)) setUniformf(kind.uniform, ShaderMod.percent(kind.setting, 100));
             }
