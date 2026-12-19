@@ -145,6 +145,7 @@ public class FloorFx{
                 @Override
                 public void end(){
                     super.end();
+                    plainOresDone();
                     Clock.end();
                 }
             };
@@ -296,6 +297,52 @@ public class FloorFx{
         return texture;
     }
 
+    private static int oreSampler;
+    private static final IntSeq oreUnits = new IntSeq();
+
+    /**
+     * The ore sheet is read without its half-size copy (Mips) and without anisotropic filtering, as it was before the
+     * copies: on the texture unit given, until {@link #plainOresDone()}. The shader works out where to read for each
+     * tile - the place jumps from one ore sprite to another (or none) at every tile edge. The graphics card takes such a
+     * jump between two screen pixels for a picture shrunk hundreds of times, and there read the copy, and across a wide
+     * stretch of the sheet: along every edge of an ore tile a line of ore where there is none, or none where there is
+     * (the maker: "now only the ores still have the grid").
+     * A sampler object (OpenGL 3.3) on that unit does it, leaving the sheet itself as it is for everything else drawn
+     * from it. Without OpenGL 3 nothing is done (there are no copies then either: Mips makes them on desktop only).
+     */
+    static void plainOres(int unit, Texture ores){
+        // (the hidden setting is for comparing: off = the sheet is read with its copies, as it was)
+        if(Core.gl30 == null || oreSampler < 0 || !Core.settings.getBool("mshaders-ore-plain", true)) return;
+        try{
+            if(oreSampler == 0){
+                java.nio.IntBuffer id = java.nio.ByteBuffer.allocateDirect(4).order(java.nio.ByteOrder.nativeOrder()).asIntBuffer();
+                Core.gl30.glGenSamplers(1, id);
+                oreSampler = id.get(0);
+                // GL_TEXTURE_WRAP_S, _T: GL_CLAMP_TO_EDGE
+                Core.gl30.glSamplerParameteri(oreSampler, 0x2802, 0x812F);
+                Core.gl30.glSamplerParameteri(oreSampler, 0x2803, 0x812F);
+            }
+            // the filter the sheet has up close (Linear Filtering or not), for both; GL_TEXTURE_MAX_ANISOTROPY_EXT 1
+            int filter = ores.getMagFilter().glEnum;
+            Core.gl30.glSamplerParameteri(oreSampler, 0x2801, filter);
+            Core.gl30.glSamplerParameteri(oreSampler, 0x2800, filter);
+            Core.gl30.glSamplerParameterf(oreSampler, 0x84FE, 1f);
+            Gl.getError();
+            Core.gl30.glBindSampler(unit, oreSampler);
+            oreUnits.add(unit);
+        }catch(Throwable t){
+            Log.err("[mshaders] the ore sheet is read as it is", t);
+            oreSampler = -1;
+        }
+    }
+
+    /** Takes the sampler of {@link #plainOres} off its units again: call after the layer has been drawn. */
+    static void plainOresDone(){
+        if(oreUnits.isEmpty() || Core.gl30 == null) return;
+        for(int i = 0; i < oreUnits.size; i++) Core.gl30.glBindSampler(oreUnits.get(i), 0);
+        oreUnits.clear();
+    }
+
     /**
      * The ores for another floor's shader (the ice's): the picture of kinds and the ore sheet on the texture units
      * given, and the uniforms that read them - so an ore lying on ice stands up as it does on any other ground. Call
@@ -307,7 +354,10 @@ public class FloorFx{
         Texture ores = kinds == null ? null : fx.oreSheet;
         boolean lift = ores != null && Core.settings.getBool("mshaders-ore-lift", true);
         if(kinds != null) kinds.bind(kindsUnit);
-        if(lift) ores.bind(oresUnit);
+        if(lift){
+            ores.bind(oresUnit);
+            plainOres(oresUnit, ores);
+        }
         Gl.activeTexture(Gl.texture0);
         if(s.hasUniform("u_kinds")) s.setUniformi("u_kinds", kindsUnit);
         if(s.hasUniform("u_ores")) s.setUniformi("u_ores", oresUnit);
@@ -332,7 +382,10 @@ public class FloorFx{
             Texture kinds = owner.kinds();
             if(kinds != null) kinds.bind(2);
             Texture ores = kinds == null ? null : owner.oreSheet;
-            if(ores != null) ores.bind(3);
+            if(ores != null){
+                ores.bind(3);
+                plainOres(3, ores);
+            }
             super.apply(); // u_campos, u_resolution, u_time, u_noise; ends with texture unit 0 active
             Gl.activeTexture(Gl.texture0);
             if(hasUniform("u_kinds")) setUniformi("u_kinds", 2);

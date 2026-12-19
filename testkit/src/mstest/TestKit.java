@@ -1433,6 +1433,23 @@ public class TestKit extends Mod{
                         line("  floor " + a[0] + " around " + cx + "," + cy + " r " + r);
                     }
                 }
+                case "orehere" -> {
+                    // orehere=NAME@R: that ore on every free tile within R tiles of the camera (as floorhere)
+                    String[] a = v.split("@");
+                    var ore = Vars.content.block(a[0]);
+                    int r = a.length > 1 ? Integer.parseInt(a[1]) : 6;
+                    int cx = (int)((camSet ? camX : Core.camera.position.x) / Vars.tilesize), cy = (int)((camSet ? camY : Core.camera.position.y) / Vars.tilesize);
+                    if(ore == null || !ore.isOverlay()){
+                        line("  not an ore: " + a[0]);
+                    }else{
+                        for(int x = cx - r; x <= cx + r; x++) for(int y = cy - r; y <= cy + r; y++){
+                            var t = Vars.world.tile(x, y);
+                            if(t != null && t.build == null) t.setOverlay(ore);
+                        }
+                        Vars.renderer.blocks.floor.reload();
+                        line("  ore " + a[0] + " around " + cx + "," + cy + " r " + r);
+                    }
+                }
                 case "resave" -> {
                     // resave=IN@OUT: a campaign save (copied into the test profile) written again with no sector, for a
                     // scene behind the menu - loaded as a sector, the game would take it for that sector of the campaign

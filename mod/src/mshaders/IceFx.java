@@ -52,6 +52,7 @@ public class IceFx{
                 @Override
                 public void end(){
                     super.end();
+                    FloorFx.plainOresDone();
                     Clock.end();
                 }
             };
