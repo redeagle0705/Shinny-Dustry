@@ -373,32 +373,23 @@ public class Outlines{
 
         // all of them in one texture, in rows (Shelf: a single row grows wider than a graphics chip takes), with a gap
         // between them and round the edge
-        int gap = 2;
+        // Round each sprite its outermost pixels twice over, each sprite at an even place (as Repack lays out the game's
+        // own textures). Read between pixels, the edge of a sprite otherwise fades into the empty gap: a wall that fills
+        // its tile (the watched folder's walls) got an edge half see-through, and what lies under it showed as a thin
+        // dark line between every two walls set side by side. Twice over: for the half-size copy far out (Mips).
+        int rim = Repack.rim;
         IntSeq boxW = new IntSeq(), boxH = new IntSeq();
         for(Pixmap map : made){
-            boxW.add(map.width + gap);
-            boxH.add(map.height + gap);
+            boxW.add((map.width + rim * 2 + 1) & ~1);
+            boxH.add((map.height + rim * 2 + 1) & ~1);
         }
-        Shelf shelf = new Shelf(boxW, boxH, Shelf.limit() - gap);
-        Pixmap all = new Pixmap(shelf.width + gap, shelf.height + gap);
+        Shelf shelf = new Shelf(boxW, boxH, Shelf.limit());
+        Pixmap all = new Pixmap(shelf.width, shelf.height);
         int[] at = new int[made.size], atY = new int[made.size];
         for(int i = 0; i < made.size; i++){
             Pixmap map = made.get(i);
-            int x = shelf.x[i] + gap, y = shelf.y[i] + gap;
-            all.draw(map, x, y);
-            // The outermost pixels once more, just outside the sprite - as the game's own packing has them. Read between
-            // pixels, the edge of a sprite otherwise fades into the empty gap: a wall that fills its tile (the watched
-            // folder's walls) got an edge half see-through, and what lies under it showed as a thin dark line between
-            // every two walls set side by side.
-            for(int px = 0; px < map.width; px++){
-                all.set(x + px, y - 1, map.get(px, 0));
-                all.set(x + px, y + map.height, map.get(px, map.height - 1));
-            }
-            for(int py = -1; py <= map.height; py++){
-                int row = Math.min(Math.max(py, 0), map.height - 1);
-                all.set(x - 1, y + py, map.get(0, row));
-                all.set(x + map.width, y + py, map.get(map.width - 1, row));
-            }
+            int x = shelf.x[i] + rim, y = shelf.y[i] + rim;
+            Repack.copy(map, 0, 0, map.width, map.height, all, x, y, boxW.get(i), boxH.get(i));
             at[i] = x;
             atY[i] = y;
         }

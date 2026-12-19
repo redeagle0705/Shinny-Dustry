@@ -96,6 +96,8 @@ final class Mips{
      * along every tile ("there's still a grid"). Here the colour is the average of the visible pixels only (weighted by
      * how visible), and the cover that of the most visible one: a sprite's edge stays as solid as the sprite and keeps its
      * own colour. (Outlines grow by at most half a pixel of the copy, a quarter of a screen pixel at the farthest zoom.)
+     * That the pixels of the copy round a sprite are the sprite's own, and not half the next sprite's, comes from the
+     * layout of the textures (Repack: a rim of two pixels, each sprite at an even place).
      * The texture is read back through a framebuffer; false if the card would not, and the card's copies are made instead.
      */
     private static boolean makeHalf(Texture t){

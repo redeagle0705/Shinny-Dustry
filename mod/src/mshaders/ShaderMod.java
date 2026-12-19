@@ -68,6 +68,7 @@ public class ShaderMod extends Mod{
      */
     public ShaderMod(){
         ArtSwitch.atStart();
+        Repack.init();
         try{
             mindustry.graphics.MultiPacker.PageType.main.height = Math.max(mindustry.graphics.MultiPacker.PageType.main.height, 8192);
         }catch(Throwable t){
