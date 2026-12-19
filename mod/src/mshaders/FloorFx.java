@@ -430,6 +430,12 @@ public class FloorFx{
     static void plainOres(int unit, Texture ores){
         // (the hidden setting is for comparing: off = the sheet is read with its copies, as it was)
         if(Core.gl30 == null || oreSampler < 0 || !Core.settings.getBool("mshaders-ore-plain", true)) return;
+        // Sampler objects came with OpenGL 3.3 (or the extension). On a 3.0 - 3.2 driver without it the call would
+        // jump to nothing and take the game down, which no catch can stop: ask first.
+        if(oreSampler == 0 && !(Core.graphics.getGLVersion().atLeast(3, 3) || Core.graphics.supportsExtension("GL_ARB_sampler_objects"))){
+            oreSampler = -1;
+            return;
+        }
         try{
             if(oreSampler == 0){
                 java.nio.IntBuffer id = java.nio.ByteBuffer.allocateDirect(4).order(java.nio.ByteOrder.nativeOrder()).asIntBuffer();

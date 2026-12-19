@@ -30,7 +30,19 @@ final class Repack{
     /** rim pixels round each sprite */
     static final int rim = 2;
 
+    /** whether the game packed its sprites at load and this laid them out (no packing: no event, nothing done) */
+    static boolean ran;
+    /** textures the game packed that stayed as packed (the new layout did not fit): Mips leaves them without copies */
+    static final ObjectSet<Texture> left = new ObjectSet<>();
+
     private Repack(){}
+
+    /** Whether the half-size copy of this texture is free of the neighbours' colours (Mips makes copies only then). */
+    static boolean readyForCopies(Texture t){
+        // (-Dmshaders.norepack: copies of the game's own packing, to compare)
+        if(Boolean.getBoolean("mshaders.norepack")) return true;
+        return ran && !left.contains(t);
+    }
 
     static void init(){
         // (test: -Dmshaders.norepack=true leaves the textures as the game packed them, to compare)
@@ -62,9 +74,11 @@ final class Repack{
             if(region.texture == null || region.texture == ui || !images.containsKey(region.texture)) continue;
             byPage.get(region.texture, Seq::new).add(region);
         }
+        // what the card takes (4096 where it does not say)
         int max = 4096;
         try{
-            max = Math.max(max, Gl.getInt(Gl.maxTextureSize));
+            int card = Gl.getInt(Gl.maxTextureSize);
+            if(card > 0) max = card;
         }catch(Throwable ignored){
         }
         for(var entry : byPage){
@@ -73,9 +87,11 @@ final class Repack{
             long start = Time.millis();
             Pixmap out = layOut(image, entry.value, max);
             if(out == null){
+                left.add(old);
                 Log.info("[mshaders] sprite texture @x@ stays as packed (the new layout would not fit)", old.width, old.height);
                 continue;
             }
+            ran = true;
             Log.info("[mshaders] sprite texture @x@ laid out anew with a rim of @: @x@, @ sprites, @ ms", old.width, old.height, rim, out.width, out.height, entry.value.size, Time.timeSinceMillis(start));
         }
     }
@@ -143,12 +159,15 @@ final class Repack{
             pixmaps.remove(old);
             pixmaps.put(texture, out);
         }
-        old.dispose();
-        if(!image.isDisposed()) image.dispose();
-        if(!kept){
-            for(AtlasRegion r : regions) r.pixmapRegion = null;
-            out.dispose();
-        }
+        // Other listeners of the same event may still read the pixels or hold the old texture: let go of them once
+        // the event is over (the game disposes the old page images itself, with its packer).
+        Core.app.post(() -> {
+            old.dispose();
+            if(!kept){
+                for(AtlasRegion r : regions) if(r.texture == texture) r.pixmapRegion = null;
+                out.dispose();
+            }
+        });
         return out;
     }
 

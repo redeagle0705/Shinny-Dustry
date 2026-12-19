@@ -28,7 +28,7 @@ final class Mips{
     static final String key = "mshaders-mips";
     /** the textures the copies were made for (made once; again if the setting is switched on anew) */
     private static final ObjectSet<Texture> made = new ObjectSet<>();
-    private static boolean was;
+    private static boolean was, warned;
 
     private Mips(){}
 
@@ -55,6 +55,15 @@ final class Mips{
         was = true;
         for(Texture t : Core.atlas.getTextures()){
             if(!made.contains(t)){
+                // (a texture the game packed with one rim pixel: its copy would show the grid of the tiles' edges)
+                if(!Repack.readyForCopies(t)){
+                    made.add(t);
+                    if(!warned){
+                        warned = true;
+                        Log.info("[mshaders] mipmaps: a sprite texture was not laid out anew, it stays without copies");
+                    }
+                    continue;
+                }
                 try{
                     makeHalf(t);
                     t.bind();
