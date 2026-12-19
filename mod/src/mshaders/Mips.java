@@ -56,6 +56,7 @@ final class Mips{
                 try{
                     t.bind();
                     Gl.generateMipmap(Gl.texture2d);
+                    keepFirstCopy();
                     // GL_TEXTURE_MAX_ANISOTROPY_EXT (ignored with an error flag where there is none)
                     Gl.texParameterf(Gl.texture2d, 0x84FE, 4f);
                     Gl.getError();
@@ -67,8 +68,23 @@ final class Mips{
                 }
             }
             // (the game sets the filter again when Linear Filtering is switched: put the far one back)
-            if(t.getMinFilter() != far || t.getMagFilter() != plain) t.setFilter(far, plain);
+            if(t.getMinFilter() != far || t.getMagFilter() != plain){
+                t.setFilter(far, plain);
+                keepFirstCopy();
+            }
         }
         Gl.activeTexture(Gl.texture0);
+    }
+
+    /**
+     * Only the first, half-size copy is used (GL_TEXTURE_MAX_LEVEL 1), for the texture bound. The sprites lie packed
+     * in the texture 2 pixels apart, their edge pixels copied once into that gap: a half-size pixel (2x2) stays within a
+     * sprite and its copied edge, but a quarter-size one (4x4) takes in the empty gap and the next sprite. Floors came out
+     * with a grid of lines along the tile edges and smoke puffs with dark rims (the maker: "with mipmaps on I see
+     * something like a grid"). At the farthest zoom the half-size copy, read between its pixels, still averages 4x4.
+     */
+    private static void keepFirstCopy(){
+        // GL_TEXTURE_MAX_LEVEL
+        Gl.texParameteri(Gl.texture2d, 0x813D, 1);
     }
 }
