@@ -1580,7 +1580,13 @@ public class Surfaces{
                         i, 1f - Math.max(-sin * i, 0f) * 0.5f, 0f, 0f, base - 90f + 35f * i * e);
                 }
             }
-            if(under) layer(pick(look.hip), unit.x, unit.y, false, false, base - 90f);
+            if(under){
+                TextureRegion hipMap = pick(look.hip);
+                // (no map of its own over legs that have one: the hip's sprite empties their picture where it lies -
+                // the maker leaves the hips flat: "they'd all be painted flat anyway")
+                if(hipMap == null && leg != null) cut(type.baseRegion, unit.x, unit.y, base - 90f);
+                else layer(hipMap, unit.x, unit.y, false, false, base - 90f);
+            }
             // the body sways on the legs (UnitType.draw moves the unit by this much while it draws the rest)
             float side = Mathf.lerp(Mathf.sin(mech.walkExtend(true), 2f / Mathf.PI, 1f) * type.mechSideSway, 0f, e);
             float front = Mathf.lerp(Mathf.sin(mech.walkExtend(true), 1f / Mathf.PI, 1f) * type.mechFrontSway, 0f, e);
