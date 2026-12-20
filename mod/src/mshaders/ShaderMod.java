@@ -106,7 +106,7 @@ public class ShaderMod extends Mod{
             pulsesOn, true, pulsesWave, 100, pulsesHaze, 100,
             statusesOn, true, statusesStrength, 100, abilitiesOn, true, abilitiesMode, 2, abilitiesStrength, 100,
             cutawayStyle, 1, cutawaySize, 100, orePeekOn, true, topPeekOn, true, weatherOn, true, weatherStrength, 100, weatherRain, 100, weatherSnow, 100, weatherSand, 100, weatherSpore, 100, weatherSnowPile, 100, weatherSandPile, 100, weatherSporePile, 100, weatherFog, 100, wetOn, true, cloudsOn, false, cloudsStrength, 100, heatOn, true, heatStrength, 100, beamsOn, true, hitHeatOn, true, hitHeatStrength, 100, artOn, true, tracksOn, true, tracksStrength, 100, wakesOn, true, wakesStrength, 100, dayCampaign, true, dayOwn, false, dayMinutes, 12, dayTint, 100, smokeShadowsOn, true, smokeShadowsStrength, 100,
-            powerOn, true, powerStrength, 100, factoriesOn, true,
+            powerOn, true, powerStrength, 100, BatteryLamps.key, true, factoriesOn, true,
             lightningMode, 1, lightningFlash, 100, burnMode, 1,
             fireOn, true, menuWorldOn, true, menuOwnSectors, true,
             coresOn, true, vaporOn, true, vaporStrength, 100,
@@ -187,6 +187,7 @@ public class ShaderMod extends Mod{
             Log.info("[mshaders] vapour trails of flying units: @", VaporTrails.install());
             Log.info("[mshaders] spinning cores in the rings of units: @", UnitCores.install());
             Log.info("[mshaders] smoke effects with a shadow: @", SmokeShadows.install());
+            Log.info("[mshaders] batteries whose lamps show the charge: @", BatteryLamps.install());
             Log.info("[mshaders] lightning drawn by the mod: @", Sparks.install());
             Log.info("[mshaders] fire effects drawn by the mod: @", Burns.install());
         }catch(Throwable t){
@@ -285,6 +286,7 @@ public class ShaderMod extends Mod{
             f.check(normalsHeight, true);
             f.check(powerOn, true);
             f.slider(powerStrength, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
+            f.check(BatteryLamps.key, true);
             f.check(factoriesOn, true);
             f.check(glassOn, true);
             f.slider(glassStrength, 100, 0, 200, 10, i -> i == 0 ? off : i + "%");
@@ -582,7 +584,7 @@ public class ShaderMod extends Mod{
      */
     static final String[] mainSwitches = {liquidsOn, waterOn, iceOn, floorsOn, reflectOn, shadowOn, lightsOn, glintOn, normalsOn,
         boostersOn, shieldsOn, pulsesOn, statusesOn, abilitiesOn, orePeekOn, topPeekOn, weatherOn, wetOn, cloudsOn, heatOn, beamsOn, fireOn, menuWorldOn,
-        hitHeatOn, tracksOn, wakesOn, dayCampaign, dayOwn, smokeShadowsOn, powerOn, factoriesOn, blastsOn, shotsOn, interceptsOn, vaporOn, coresOn, motionOn, glassOn, postOn,
+        hitHeatOn, tracksOn, wakesOn, dayCampaign, dayOwn, smokeShadowsOn, powerOn, BatteryLamps.key, factoriesOn, blastsOn, shotsOn, interceptsOn, vaporOn, coresOn, motionOn, glassOn, postOn,
         lightsUnits, shotShadows, lightFromUnits, lightFromCores};
 
     /**

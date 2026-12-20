@@ -872,6 +872,16 @@ public class TestKit extends Mod{
                     line("  unit tree: " + (data.unitTree == null ? "none" : data.unitTree.bounds.toString()) + ", world " + wb + ", units " + data.units.size);
                 }
                 case "powerall" -> powerAll = Boolean.parseBoolean(v);
+                case "charge" -> {
+                    // (batteries are not in Groups.build: they do not update)
+                    // charge=0+30+100: the batteries of the map from left to right filled that far, in percent (the last number for the rest)
+                    String[] a = v.split("[+]");
+                    var cells = new arc.struct.Seq<mindustry.gen.Building>();
+                    for(var b : Vars.state.teams.get(Vars.player.team()).buildings) if(b.block instanceof mindustry.world.blocks.power.Battery) cells.add(b);
+                    cells.sort(b -> b.x);
+                    for(int i = 0; i < cells.size; i++) cells.get(i).power.status = Integer.parseInt(a[Math.min(i, a.length - 1)]) / 100f;
+                    line("  charged " + cells.size + " batteries: " + v);
+                }
                 case "lamp" -> lamp = Boolean.parseBoolean(v);
                 case "fps" -> fpsShot = Boolean.parseBoolean(v);
                 case "gl" -> {

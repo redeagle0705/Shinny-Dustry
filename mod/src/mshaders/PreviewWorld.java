@@ -372,6 +372,9 @@ class PreviewWorld{
             // generators and batteries on the left, the works on the right, nodes joining them (the power lines show)
             for(int x = 17; x <= 21; x++) b.put(Blocks.combustionGenerator, x, 27);
             for(int x = 17; x <= 21; x++) b.put(Blocks.battery, x, 20);
+            // (a large one, two thirds full: five of its eight lamps and a part of the sixth)
+            Building bank = b.put(Blocks.batteryLarge, 24, 27);
+            if(bank != null && bank.power != null) bank.power.status = 0.67f;
             b.put(Blocks.graphitePress, 29, 27);
             b.put(Blocks.siliconSmelter, 33, 27);
             b.put(Blocks.kiln, 29, 21);
@@ -492,7 +495,7 @@ class PreviewWorld{
             {"mshaders-glint", "metal"},
             {"mshaders-floor", "floors"},
             {"mshaders-liquids", "liquids"},
-            {"mshaders-power", "grid"}, {"mshaders-factories", "grid"},
+            {"mshaders-power", "grid"}, {"mshaders-batteries", "grid"}, {"mshaders-factories", "grid"},
             {"mshaders-pulses", "pulses"},
             {"mshaders-shields", "shields"},
             {"mshaders-water", "water"}, {"mshaders-reflect", "water"}, {"mshaders-wakes", "water"},
