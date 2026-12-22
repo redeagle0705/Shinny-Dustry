@@ -576,6 +576,20 @@ vec2 wallTilt(vec2 p){
     if(mod(floor(n / 8.0), 2.0) > 0.5) t.x -= 1.0 - smoothstep(0.0, band, f.x);
     return t;
 }
+// How wet (x) and how deep in water (y) one of the map's own walls is at that place: between the middles of its tiles
+// blended, so it goes off evenly into the rock and not in steps of a tile. Only walls count (alpha 64 .. 79, Wetness) -
+// open ground beside one would dry its edge.
+vec2 wallWet(vec2 p){
+    vec2 q = (p + 4.0) / 8.0 - 0.5, i = floor(q), f = q - i;
+    vec3 sum = vec3(0.0);
+    for(int k = 0; k < 4; k++){
+        vec2 o = vec2(k == 1 || k == 3 ? 1.0 : 0.0, k >= 2 ? 1.0 : 0.0);
+        vec4 t = texture2D(u_gloss, (i + o + 0.5) * 8.0 / u_world);
+        float w = mix(1.0 - f.x, f.x, o.x) * mix(1.0 - f.y, f.y, o.y);
+        if(t.a > 0.249 && t.a < 0.392) sum += vec3(t.g, t.b, 1.0) * w;
+    }
+    return sum.xy / max(sum.z, 0.001);
+}
 // Clouds seen from high up (Clouds.java): soft heaps some hundreds of world units across, made of value noise over
 // five scales (sine-free, so they hold together far from the map's origin). 0 .. about 1.
 float skyNoise(vec2 p){
@@ -703,6 +717,7 @@ void main(){    vec2 uv = v_texCoords;
             vec4 kind = u_glossy > 0.5 ? texture2D(u_gloss, (floor((world + 4.0) / 8.0) + 0.5) * 8.0 / u_world) : vec4(0.5, 0.0, 0.0, 1.0);
             float aByte = kind.a * 255.0;
             bool wallEdge = aByte > 63.5 && aByte < 100.0;
+            if(wallEdge) kind.gb = wallWet(world);
             // (alpha 128 .. 254: a turret or mass driver, whose head turns - running water and puddles laid out on the
             // ground flickered over it as it did; they show only once it has kept still a while: not .. quite still)
             float steady = aByte > 127.5 && aByte < 254.5 ? clamp((aByte - 128.0) / 126.0, 0.0, 1.0) : 1.0;

@@ -154,15 +154,18 @@ public class Wetness{
                     int open = -1;
                     Building b = tile.build;
                     if(b == null){
-                        // The map's own walls: only their outer edge is wet - the rest of a wall is the inside of
-                        // the rock, dark, and water running over it looked odd ("only the outside should show").
-                        // The game keeps how deep in a wall a tile lies (World.addDarkness: 1 = at the edge).
+                        // The map's own walls: their outer part is wet - the rest of a wall is the inside of the
+                        // rock, dark, and water running over it looked odd ("only the outside should show").
+                        // The game keeps how deep in a wall a tile lies (World.addDarkness: 0 = at the edge, 4 = black).
+                        // The wet goes off with the light there, a little less each tile (two tiles all wet and then
+                        // almost none ended in a straight line: "it shines only two tiles deep and doesn't go on
+                        // naturally"); the shaders blend from tile to tile (wallWet), so every tile of a wall is marked.
                         if(tile.isDarkened()){
-                            keep = poolKeep = tile.data <= 1 ? 1f : tile.data == 2 ? 0.35f : 0f;
+                            keep = poolKeep = Mathf.clamp(1f - tile.data / 3.5f);
                             // Which sides of it face open ground: such walls are drawn with a bevel along their outer
                             // edge and flat inside ("the inside of these joined walls is all flat"), and the shaders
                             // slope that band outwards so the rain runs off the edge.
-                            if(keep > 0f) open = openAt(x, y + 1, 1) | openAt(x + 1, y, 2) | openAt(x, y - 1, 4) | openAt(x - 1, y, 8);
+                            open = openAt(x, y + 1, 1) | openAt(x + 1, y, 2) | openAt(x, y - 1, 4) | openAt(x - 1, y, 8);
                         }else keep = poolKeep = 1f;
                     }else{
                         int key = b.pos();

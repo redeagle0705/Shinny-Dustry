@@ -106,6 +106,21 @@ float heightAt(vec2 uv, float own){
 }
 
 
+// How wet (x) and how deep in water (y) one of the map's own walls is at that place: between the middles of its tiles
+// blended, so it goes off evenly into the rock and not in steps of a tile. Only walls count (alpha 64 .. 79, Wetness) -
+// open ground beside one would dry its edge.
+vec2 wallWet(vec2 p){
+    vec2 q = (p + 4.0) / 8.0 - 0.5, i = floor(q), f = q - i;
+    vec3 sum = vec3(0.0);
+    for(int k = 0; k < 4; k++){
+        vec2 o = vec2(k == 1 || k == 3 ? 1.0 : 0.0, k >= 2 ? 1.0 : 0.0);
+        vec4 t = texture2D(u_gloss, (i + o + 0.5) * 1.0 / u_tiles);
+        float w = mix(1.0 - f.x, f.x, o.x) * mix(1.0 - f.y, f.y, o.y);
+        if(t.a > 0.249 && t.a < 0.392) sum += vec3(t.g, t.b, 1.0) * w;
+    }
+    return sum.xy / max(sum.z, 0.001);
+}
+
 // Smooth noise for the clouds (value noise on a grid of one unit, eased between).
 float cloudHash(vec2 p){
     // (no sine: with sine, far from the map's origin the graphics card's precision ran out and the noise broke into
@@ -333,6 +348,7 @@ void main(){    vec2 world = v_texCoords * u_resolution + u_campos;
     // and the lamps mirrored in it - but it does not turn the face to metal (that stays what the block is made of).
     // (with the glint on only, as for the blocks without a map: mshaders-post.frag draws their wetness in its glint)
     vec4 water = u_wetOn > 0.5 && u_glint > 0.001 ? texture2D(u_gloss, (floor((world + 4.0) / 8.0) + 0.5) / u_tiles) : vec4(0.0);
+    if(water.a > 0.249 && water.a < 0.392) water.gb = wallWet(world);
     float wet = water.g;
     // under a turret or mass driver (alpha below 255) water runs and stands only once its head has kept still a while
     // (laid out on the ground under a turning head it flickered over it): 128 .. 254 = not .. quite still
