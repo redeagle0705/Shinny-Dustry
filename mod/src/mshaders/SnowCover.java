@@ -1003,6 +1003,7 @@ public class SnowCover{
         }
         // (a conduit or duct in the shape it has; the colour set by the caller stays)
         if(isPipe(b) && pipeRect(b)) return;
+        if(beltRect(b)) return;
         Draw.rect(b.block.fullIcon, b.x, b.y, b.block.rotate && !(b.block instanceof BaseTurret) ? b.rotdeg() : 0f);
     }
 
@@ -1229,6 +1230,10 @@ public class SnowCover{
             }
         }
         if(drawPipe(b, burn, a)) return;
+        if(b instanceof StackConveyor.StackConveyorBuild){
+            Draw.color(burn, 1f, b.rotdeg() % 360f == 0f ? 1f : 0.6f, a);
+            if(beltRect(b)) return;
+        }
         if(b instanceof Turret.TurretBuild){
             Draw.color(burn, 1f, 1f, a);
             drawTurretBase(b);
@@ -1310,7 +1315,86 @@ public class SnowCover{
         wholePipesMade = true;
         for(Block block : Vars.content.blocks()){
             if(block instanceof mindustry.world.blocks.liquid.Conduit conduit) wholePipes.put(conduit, makeWholePipes(conduit));
+            if(block instanceof StackConveyor belt) wholeBelts.put(belt, makeWholeBelts(belt));
         }
+    }
+
+    /**
+     * Each plastanium (stack) conveyor's pictures as it stands: its piece (state) with the edges it has there
+     * (blendprox: bit i set = joined on that side, no edge), at state * 16 + blendprox. Empty: none could be made.
+     */
+    private static final ObjectMap<Block, TextureRegion[]> wholeBelts = new ObjectMap<>();
+
+    /**
+     * Draws a plastanium conveyor as it stands, in the colour set; false if it is none or has no such picture. It was
+     * drawn as its icon, a piece with its edges on - and snow lay in the shape of edges that are gone where it joins
+     * the next ("snow piles up on the part that disappears when they connect").
+     */
+    private static boolean beltRect(Building b){
+        if(!(b instanceof StackConveyor.StackConveyorBuild s)) return false;
+        TextureRegion[] got = wholeBelts.get(b.block);
+        int at = s.state * 16 + (s.blendprox & 15);
+        if(got == null || at < 0 || at >= got.length || got[at] == null) return false;
+        usePage(got[at]);
+        Draw.rect(got[at], b.x, b.y, Vars.tilesize, Vars.tilesize, b.rotdeg());
+        return true;
+    }
+
+    private static TextureRegion[] makeWholeBelts(StackConveyor belt){
+        TextureRegion[] pieces = belt.regions;
+        if(pieces == null || pieces.length == 0 || belt.edgeRegion == null || !belt.edgeRegion.found()) return new TextureRegion[0];
+        for(TextureRegion piece : pieces) if(piece == null || !piece.found()) return new TextureRegion[0];
+        // Each in the middle of a cell three tiles wide: clear beyond an edge, the belt going on where it is joined -
+        // the cover's shader looks a few texels past the picture for where the block ends.
+        int px = Vars.tilesize * 4, cell = px * 3, n = pieces.length;
+        TextureRegion[] out = new TextureRegion[n * 16];
+        Draw.flush();
+        Mat projBefore = new Mat(Draw.proj());
+        FrameBuffer buffer = null;
+        try{
+            buffer = new FrameBuffer(cell * 16, cell * n);
+            buffer.getTexture().setFilter(Texture.TextureFilter.nearest);
+            buffer.begin(Color.clear);
+            try{
+                Draw.proj(new Mat().setOrtho(0f, 0f, cell * 16, cell * n));
+                Draw.color();
+                Draw.mixcol();
+                Draw.blend(Blending.normal);
+                for(int state = 0; state < n; state++){
+                    for(int joined = 0; joined < 16; joined++){
+                        float cx = cell * joined + cell / 2f, cy = cell * state + cell / 2f;
+                        for(int i = 0; i < 4; i++){
+                            if((joined & 1 << i) != 0) Draw.rect(pieces[0], cx + Angles.trnsx(-i * 90f, px), cy + Angles.trnsy(-i * 90f, px), px, px);
+                        }
+                        Draw.rect(pieces[state], cx, cy, px, px);
+                        // (as StackConveyorBuild.drawCached: the edge region is the one on the side ahead, turned back by i)
+                        for(int i = 0; i < 4; i++){
+                            if((joined & 1 << i) == 0) Draw.rect(belt.edgeRegion, cx, cy, px, px, -i * 90f);
+                        }
+                    }
+                }
+                Draw.flush();
+            }finally{
+                buffer.end();
+            }
+            pipeBuffers.add(buffer);
+            for(int i = 0; i < out.length; i++){
+                // (a buffer's rows go from the bottom up: turned over to stand as the sprite does)
+                TextureRegion r = new TextureRegion(buffer.getTexture(), cell * (i % 16) + px, cell * (i / 16) + px, px, px);
+                r.flip(false, true);
+                out[i] = r;
+            }
+        }catch(Throwable t){
+            Log.err("[mshaders] pieces of " + belt.name + " not made: cover in the shape of its icon", t);
+            if(buffer != null && !pipeBuffers.contains(buffer)) buffer.dispose();
+            out = new TextureRegion[0];
+        }finally{
+            Draw.blend();
+            Draw.proj(projBefore);
+            Draw.color();
+            Draw.mixcol();
+        }
+        return out;
     }
 
     private static TextureRegion[] makeWholePipes(mindustry.world.blocks.liquid.Conduit conduit){
