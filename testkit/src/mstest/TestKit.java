@@ -101,6 +101,8 @@ public class TestKit extends Mod{
     final int wait = Integer.getInteger("mstest.wait", 90);
 
     final Seq<String[]> shots = new Seq<>();
+    /** partpass=: what the shader mod knew of each unit's moving parts before they were switched off. */
+    final ObjectMap<Object, Object[]> partsKept = new ObjectMap<>();
     final StringBuilder report = new StringBuilder();
     int index = -1, phase, fpsFrames;
     /** fps=true: the slowest frame of the shot (ms), counted from the start of the shot, and when it came (s). */
@@ -273,7 +275,7 @@ public class TestKit extends Mod{
     /** How far each of them is turned on from the one before, and how far warmed up they are held (NaN = left alone). */
     float turretTurn = 50f, turretWarm = Float.NaN;
     int joinX, joinY;
-    long fpsStart, shotStart, lastFx, runStart = Time.millis();
+    long fpsStart, fpsCpu, shotStart, lastFx, runStart = Time.millis();
     String pendingDialog, pendingPreview, pendingFold;
     float pdEvery, lastPd;
     /** hurt=a+b: units of ours kept at a quarter of their health (to be mended on and on); hurtblocks: our buildings too. */
@@ -642,7 +644,10 @@ public class TestKit extends Mod{
             lastFrameNanos = now;
         }
         if(elapsed >= 0.5f){
-            if(fpsFrames == 0) fpsStart = Time.nanos();
+            if(fpsFrames == 0){
+                fpsStart = Time.nanos();
+                fpsCpu = java.lang.management.ManagementFactory.getThreadMXBean().getCurrentThreadCpuTime();
+            }
             fpsFrames++;
         }
         if(profiler != null && profiler.isEnabled()){
@@ -763,6 +768,8 @@ public class TestKit extends Mod{
                 float seconds = Time.timeSinceNanos(fpsStart) / 1e9f;
                 line("  frame rate: " + Strings.fixed((fpsFrames - 1) / seconds, 0) + " fps (" + (fpsFrames - 1) + " frames in " + Strings.fixed(seconds, 2) + " s) at "
                     + Core.graphics.getWidth() + "x" + Core.graphics.getHeight() + ", vsync and fps cap off");
+                // (the game's own thread alone: hardly moved by whatever else the computer is busy with)
+                line("  processor time: " + Strings.fixed((java.lang.management.ManagementFactory.getThreadMXBean().getCurrentThreadCpuTime() - fpsCpu) / 1e6f / (fpsFrames - 1), 3) + " ms a frame on the game's thread");
                 line("  slowest frame: " + Strings.fixed(worstFrame, 1) + " ms, " + Strings.fixed(worstAt, 2) + " s into the shot (units now " + mindustry.gen.Groups.unit.size() + ")");
             }
             if(glShot && glFrames > 0){
@@ -1892,6 +1899,66 @@ public class TestKit extends Mod{
                             if(m.weapon.rotate) m.rotation = 25f * w;
                         }
                     }
+                }
+                case "drive" -> {
+                    // drive=SHOOT: every unit of ours but the player's goes round in a circle at its own speed, its weapons
+                    // aimed at a point that goes round it the other way, and fires all the time if SHOOT is true
+                    boolean fire = Boolean.parseBoolean(v);
+                    int driven = 0;
+                    for(var u : mindustry.gen.Groups.unit){
+                        if(u.team != Vars.player.team() || u == Vars.player.unit()) continue;
+                        float from = u.rotation;
+                        u.controller(new mindustry.entities.units.AIController(){
+                            float t;
+                            @Override
+                            public void updateUnit(){
+                                t += Time.delta;
+                                float way = from + t * 1.2f, aim = from - t * 0.8f;
+                                float ax = unit.x + Angles.trnsx(aim, 90f), ay = unit.y + Angles.trnsy(aim, 90f);
+                                unit.movePref(new arc.math.geom.Vec2().trns(way, unit.speed()));
+                                if(!unit.type.omniMovement || unit.type.flying) unit.lookAt(way);
+                                else unit.lookAt(ax, ay);
+                                unit.health = unit.maxHealth;
+                                unit.isShooting = fire;
+                                for(var m : unit.mounts){
+                                    m.aimX = ax;
+                                    m.aimY = ay;
+                                    m.rotate = true;
+                                    m.shoot = fire;
+                                }
+                            }
+                        });
+                        driven++;
+                    }
+                    line("  drive: " + driven + " units, firing " + fire);
+                }
+                case "partpass" -> {
+                    // partpass=false/true: the shader mod without / with the shading of units' moving parts and of weapons on
+                    // a layer of their own, switched while the game runs (what they cost, on the very same scene)
+                    boolean on = Boolean.parseBoolean(v);
+                    try{
+                        Class<?> c = Class.forName("mshaders.Surfaces", true, Vars.mods.mainLoader());
+                        var live = c.getDeclaredField("live");
+                        live.setAccessible(true);
+                        ObjectMap<?, ?> looks = Reflect.get(c, live.get(null), "looks");
+                        for(Object look : looks.values()){
+                            if(!partsKept.containsKey(look)) partsKept.put(look, new Object[]{Reflect.get(look, "parts"), new FloatSeq(Reflect.<FloatSeq>get(look, "far"))});
+                            Object[] kept = partsKept.get(look);
+                            Reflect.set(look, "parts", on ? kept[0] : null);
+                            FloatSeq far = Reflect.get(look, "far");
+                            far.clear();
+                            if(on) far.addAll((FloatSeq)kept[1]);
+                        }
+                        line("  moving parts shaded: " + on + " (" + looks.size + " kinds of unit)");
+                    }catch(Exception e){
+                        fail(Strings.getStackTrace(e));
+                    }
+                }
+                case "holdnow" -> {
+                    // holdnow=true: paused at once, before another update: this shot shows the very moment of the one before
+                    // it (what differs between the two was late or early in the moving picture)
+                    freeze = true;
+                    Vars.state.set(State.paused);
                 }
                 case "noability" -> {
                     // noability=true: the units there lose their abilities (navanax: its ball of light hides the gun under it)
