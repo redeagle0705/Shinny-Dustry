@@ -1629,6 +1629,16 @@ public class TestKit extends Mod{
                 case "aim" -> driverAim = Float.parseFloat(v);
                 case "recoil" -> driverRecoil = Float.parseFloat(v);
                 case "joins" -> placeJoins();
+                case "camcore" -> {
+                    // camcore=DX:DY: the camera DX,DY tiles from the core, as unitat counts (cam counts from the test
+                    // blocks, which do not stand at the same place in every run)
+                    var core = Vars.player.team().core();
+                    if(core != null){
+                        camX = (core.tileX() + Float.parseFloat(v.split(":")[0])) * Vars.tilesize;
+                        camY = (core.tileY() + Float.parseFloat(v.split(":")[1])) * Vars.tilesize;
+                        camSet = true;
+                    }
+                }
                 case "cam" -> {
                     camX = (baseX + Float.parseFloat(v.split(":")[0]) + 0.5f) * Vars.tilesize;
                     camY = (baseY + Float.parseFloat(v.split(":")[1]) + 0.5f) * Vars.tilesize;
