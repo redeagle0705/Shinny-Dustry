@@ -1870,6 +1870,10 @@ public class TestKit extends Mod{
                         line("  " + a[0] + " standing at " + ux + "," + uy);
                     }
                 }
+                case "noability" -> {
+                    // noability=true: the units there lose their abilities (navanax: its ball of light hides the gun under it)
+                    for(var u : mindustry.gen.Groups.unit) u.abilities = new mindustry.entities.abilities.Ability[0];
+                }
                 case "unit" -> {
                     var type = Vars.content.unit(v);
                     if(unitPos != null && type != null) lastUnit = type.spawn(Vars.player.team(), unitPos[0], unitPos[1]);
