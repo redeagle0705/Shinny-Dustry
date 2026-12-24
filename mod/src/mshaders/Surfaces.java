@@ -98,6 +98,8 @@ import mindustry.world.draw.*;
  *                     the foot, the knee, where a leg meets the body, and the base the body sits on.
  *   <unit>-segment0, -segment1...   for a unit that crawls (latum, renale: UnitType.drawCrawl): each piece of its
  *                     tail, pointing up like the body and turned the way the game turns that piece.
+ *   <weapon>-blade, <unit>-side...   the moving parts of a weapon or a body (RegionPart: conquer, obviate, collaris...),
+ *                     each by its own sprite's name, laid where the game draws it at that moment ({@link #drawParts}).
  * The cell in the team's colour needs none: it lies on the body and takes the body's shading. A weapon without a map
  * of its own does NOT take the body's shading: it is a thing of its own lying on the body, so its shape is cut out of
  * the body's map and it keeps the look the game gives it. Units move about on
@@ -145,6 +147,8 @@ public class Surfaces{
         float z, shine;
         /** A construction site's piece: its own part of the map (Assembly via piece()). */
         final TextureRegion cut = new TextureRegion();
+        /** A unit's part without a map: its own sprite, to empty the picture where it lies (map is null then). */
+        TextureRegion sprite;
     }
     /** Caught for the picture of the buildings, and for the picture of the heads (drawHeads; kept until the next frame). */
     private final Seq<Shot> shots = new Seq<>(), headShots = new Seq<>(), spare = new Seq<>();
@@ -191,7 +195,8 @@ public class Surfaces{
 
         @Override
         protected void draw(TextureRegion region, float x, float y, float originX, float originY, float width, float height, float rotation){
-            caught(region, x, y, originX, originY, width, height, rotation, z, getPackedColor(), blending);
+            if(partsOf != null) caughtPart(region, x, y, originX, originY, width, height, rotation, z, getPackedColor(), blending);
+            else caught(region, x, y, originX, originY, width, height, rotation, z, getPackedColor(), blending);
         }
 
         @Override
@@ -217,6 +222,12 @@ public class Surfaces{
         TextureRegion[][] weapons;
         /** Units that crawl (UnitType.drawCrawl): one per piece of the tail, UnitType.segments of them. */
         TextureRegion[][] segments;
+        /** The moving parts (RegionPart) of the body and the weapons, by sprite name; null if none of them has a picture. */
+        ObjectMap<String, TextureRegion[]> parts;
+        /** The names of all their sprites, with or without a picture (only with parts). */
+        ObjectSet<String> partNames;
+        /** How far from the unit's own layer those weapons with a picture lie that need a shading pass of their own (passAt). */
+        final FloatSeq far = new FloatSeq();
         /** How glossy the unit is as a whole (Gloss.of). */
         float gloss;
     }
@@ -681,11 +692,16 @@ public class Surfaces{
     /**
      * The sprites of a unit that can have a picture: body, leg and hip (two-legged units; the leg is also the upper part
      * of a leg of a unit on many legs, the hip its base), treads (tanks), foot, lower leg, knee and the knee where a leg
-     * meets the body (units on many legs), then one per weapon, then one per piece of a crawling unit's tail.
+     * meets the body (units on many legs), then one per weapon, then one per piece of a crawling unit's tail, then the
+     * moving parts of the body and the weapons.
      */
     private static String[] unitSprites(UnitType type){
         // (the game loads the pieces for every type, UnitType.segments of them; only crawling units draw them)
-        String[] names = new String[unitWeapons + type.weapons.size + Math.max(type.segments, 0)];
+        Seq<String> parts = new Seq<>();
+        partSprites(type.parts, parts);
+        for(Weapon weapon : type.weapons) partSprites(weapon.parts, parts);
+        int before = unitWeapons + type.weapons.size + Math.max(type.segments, 0);
+        String[] names = new String[before + parts.size];
         names[0] = type.name;
         names[1] = type.name + "-leg";
         names[2] = type.name + "-base";
@@ -696,7 +712,21 @@ public class Surfaces{
         names[7] = type.name + "-joint-base";
         for(int i = 0; i < type.weapons.size; i++) names[unitWeapons + i] = type.weapons.get(i).name;
         for(int i = 0; i < type.segments; i++) names[unitWeapons + type.weapons.size + i] = type.name + "-segment" + i;
+        for(int i = 0; i < parts.size; i++) names[before + i] = parts.get(i);
         return names;
+    }
+
+    /** The sprites of those parts and of the parts within them, each name once. */
+    private static void partSprites(Seq<DrawPart> parts, Seq<String> into){
+        for(DrawPart part : parts){
+            if(!(part instanceof RegionPart region)) continue;
+            if(region.drawRegion && region.regions != null){
+                for(TextureRegion r : region.regions){
+                    if(r instanceof TextureAtlas.AtlasRegion named && named.found() && named.name != null && !into.contains(named.name)) into.add(named.name);
+                }
+            }
+            partSprites(region.children, into);
+        }
     }
 
     /** Where the weapons begin among the sprites of a unit (unitSprites). */
@@ -817,11 +847,14 @@ public class Surfaces{
             int slot = unitSlots.get(i);
             // (past the weapons: the pieces of a crawling unit's tail)
             int segment = slot - unitWeapons - look.weapons.length;
-            TextureRegion[] of = slot == 0 ? look.body : slot == 1 ? look.leg : slot == 2 ? look.hip : slot == 3 ? look.treads : slot == 4 ? look.foot
+            boolean part = segment >= look.segments.length;
+            if(part && look.parts == null) look.parts = new ObjectMap<>();
+            TextureRegion[] of = part ? look.parts.get(unitNames.get(i)) : slot == 0 ? look.body : slot == 1 ? look.leg : slot == 2 ? look.hip : slot == 3 ? look.treads : slot == 4 ? look.foot
                 : slot == 5 ? look.legBase : slot == 6 ? look.joint : slot == 7 ? look.jointBase : segment >= 0 ? look.segments[segment] : look.weapons[slot - unitWeapons];
             if(of == null){
                 of = new TextureRegion[2];
-                if(slot == 0) look.body = of;
+                if(part) look.parts.put(unitNames.get(i), of);
+                else if(slot == 0) look.body = of;
                 else if(slot == 1) look.leg = of;
                 else if(slot == 2) look.hip = of;
                 else if(slot == 3) look.treads = of;
@@ -837,6 +870,20 @@ public class Surfaces{
             if(named == null) unitNamed.put(unitNames.get(i), named = new TextureRegion[2]);
             named[unitKinds.get(i)] = regions[unitWhich.get(i)];
             unitShine.put(unitNames.get(i), look.gloss);
+        }
+        for(ObjectMap.Entry<UnitType, UnitLook> e : looks){
+            UnitLook look = e.value;
+            if(look.parts != null){
+                Seq<String> names = new Seq<>();
+                partSprites(e.key.parts, names);
+                for(Weapon weapon : e.key.weapons) partSprites(weapon.parts, names);
+                look.partNames = ObjectSet.with(names);
+            }
+            for(int i = 0; i < look.weapons.length; i++){
+                Weapon weapon = e.key.weapons.get(i);
+                if(near(weapon.layerOffset) || look.far.contains(weapon.layerOffset)) continue;
+                if(look.weapons[i] != null || hasPart(look, weapon.parts)) look.far.add(weapon.layerOffset);
+            }
         }
         maps.clear();
         known.clear();
@@ -884,6 +931,53 @@ public class Surfaces{
         return unit.elevation > 0.5f || (type.flying && unit.dead) ? type.flyingLayer : type.groundLayer + Mathf.clamp(type.hitSize / 4000f, 0f, 0.01f);
     }
 
+    /** Whether any of those parts has a picture. */
+    private static boolean hasPart(UnitLook look, Seq<DrawPart> parts){
+        if(look.parts == null || parts.isEmpty()) return false;
+        Seq<String> names = new Seq<>();
+        partSprites(parts, names);
+        return names.contains(look.parts::containsKey);
+    }
+
+    /** Whether what the game draws this far from a unit's own layer is on screen by the unit's shading pass, with nothing else likely in between. */
+    private static boolean near(float offset){
+        return offset > -0.06f && offset < 0.021f;
+    }
+
+    /**
+     * The pass that shades what a unit on the layer z draws on the layer at: the unit's own for all that lies close to
+     * it. A weapon further off gets the pass of the layer it is really on - conquer's cannon lies a tenth above it (and
+     * was left out: the pass came before the cannon), disrupt's launchers twenty below (shaded with the body, their light
+     * showed on the energy balls drawn over them). A unit held by a factory is drawn again all at once (drawHeld): all
+     * of it in the one pass.
+     * @return NaN for what no pass can shade: drawn just after the pass of its layer, or down among the blocks
+     */
+    private float passAt(float at, float z, boolean whole){
+        float main = passOf(z), own = passOf(at);
+        if(whole || near(at - z)) return main;
+        // below the unit, but drawn just after the pass of its layer: the next one comes after it too
+        if(at < z && at > own + unitPassOffset - 0.005f) own = Mathf.round(own * 10f + 1f) / 10f;
+        if(at < z && own >= main) return main;
+        return own == main || at > own + unitPassOffset - 0.005f || own < liftedLayer - 0.05f ? Float.NaN : own;
+    }
+
+    /** Whether that unit is one held by a factory or reconstructor (redrawCarried). */
+    private boolean isHeld(Unit unit){
+        for(int i = 0; i < held.size; i++) if(held.get(i).unit == unit) return true;
+        return false;
+    }
+
+    /** The passes a unit drawn on that layer needs: its own, and those of its weapons that lie on other layers. */
+    private void addPasses(Unit unit, float z){
+        addPass(z);
+        FloatSeq far = looks.get(unit.type).far;
+        if(far.isEmpty() || isHeld(unit)) return;
+        for(int i = 0; i < far.size; i++){
+            float pass = passAt(z + far.items[i], z, false);
+            if(!Float.isNaN(pass) && !unitLayers.contains(pass)) unitLayers.add(pass);
+        }
+    }
+
     /** Units whose layers differ by less than a tenth are shaded together: the layer rounded to tenths. */
     private static float passOf(float layer){
         return Mathf.round(layer * 10f) / 10f;
@@ -915,8 +1009,7 @@ public class Surfaces{
             // drawn on a layer of their own per piece - not yet
             if(!unit.isValid() || unit.inFogTo(Vars.player.team()) || unit instanceof Segmentc) continue;
             units.add(unit);
-            float pass = passOf(layerOf(unit));
-            if(!unitLayers.contains(pass)) unitLayers.add(pass);
+            addPasses(unit, layerOf(unit));
         }
         // units carried as payload (the maker: "units carried as payload first"): not in the unit group, drawn by what
         // carries them at its own layer - a flying carrier just under itself, a payload conveyor or router at blockOver
@@ -1073,8 +1166,7 @@ public class Surfaces{
         if(unit instanceof Segmentc) return;
         carried.put(unit, z);
         units.add(unit);
-        float pass = passOf(z);
-        if(!unitLayers.contains(pass)) unitLayers.add(pass);
+        addPasses(unit, z);
     }
 
     /** The units on payload conveyors, routers and mass drivers in view this frame. */
@@ -1339,10 +1431,13 @@ public class Surfaces{
         // all the bodies and weapons - one unit's long legs must not cover another's body
         for(int round = 0; round < 2; round++){
             for(Unit unit : units){
-                if(passOf(zOf(unit)) != pass) continue;
                 UnitLook look = looks.get(unit.type);
                 if(look == null) continue;
-                drawUnit(unit, look, round == 0);
+                float z = zOf(unit);
+                boolean own = passOf(z) == pass;
+                // (on the pass of another layer: only its weapons that lie there)
+                if(!own && (look.far.isEmpty() || round == 0 || !reaches(unit, look, z, pass))) continue;
+                drawUnit(unit, look, round == 0, z, pass);
                 if(round == 1) drawn++;
             }
         }
@@ -1562,8 +1657,18 @@ public class Surfaces{
         return of == null ? null : of[first] != null ? of[first] : of[1 - first];
     }
 
-    /** One unit's sprites, each placed and turned the way the game draws it (UnitType.draw): what lies under the body (under), or the body and its weapons. */
-    private void drawUnit(Unit unit, UnitLook look, boolean under){
+    /** Whether a unit on the layer z has a weapon that is shaded in that pass, another than its own. */
+    private boolean reaches(Unit unit, UnitLook look, float z, float pass){
+        if(isHeld(unit)) return false;
+        for(int i = 0; i < look.far.size; i++) if(passAt(z + look.far.items[i], z, false) == pass) return true;
+        return false;
+    }
+
+    /**
+     * One unit's sprites, each placed and turned the way the game draws it (UnitType.draw): what lies under the body
+     * (under), or the body and its weapons. Of a unit on another layer (z) than that of the pass, only its weapons there.
+     */
+    private void drawUnit(Unit unit, UnitLook look, boolean under, float z, float pass){
         UnitType type = unit.type;
         shine = look.gloss;
         float x = unit.x, y = unit.y, turn = unit.rotation - 90f;
@@ -1600,8 +1705,18 @@ public class Surfaces{
             if(unit instanceof Tankc) layer(pick(look.treads), unit.x, unit.y, false, false, turn);
             return;
         }
+        boolean own = passOf(z) == pass, whole = !look.far.isEmpty() && isHeld(unit);
+        if(look.parts != null){
+            boolean tail = own && unit instanceof Crawlc crawl && drawCrawl(unit, crawl, look);
+            drawParts(unit, look, x, y, z, pass, whole, tail);
+            return;
+        }
         // weapons the game draws below the body, the tail of a crawling unit, the body, then the weapons on it
-        drawWeapons(unit, look, x, y, true);
+        drawWeapons(unit, look, x, y, true, z, pass, whole);
+        if(!own){
+            drawWeapons(unit, look, x, y, false, z, pass, whole);
+            return;
+        }
         boolean tail = unit instanceof Crawlc crawl && drawCrawl(unit, crawl, look);
         if(type.drawBody){
             TextureRegion body = pick(look.body);
@@ -1609,7 +1724,145 @@ public class Surfaces{
             if(body == null && tail) cut(type.region, x, y, turn);
             else layer(body, x, y, false, false, turn);
         }
-        drawWeapons(unit, look, x, y, false);
+        drawWeapons(unit, look, x, y, false, z, pass, whole);
+    }
+
+    /** What a unit with moving parts draws in this pass, in the game's order (drawParts). */
+    private final Seq<Shot> partShots = new Seq<>();
+    /** The unit whose parts are being drawn with the catching brush (null: a building is). */
+    private UnitLook partsOf;
+    /** The layer of that unit, the pass its parts are wanted for, whether that pass takes all of them (passAt). */
+    private float partsZ, partsPass;
+    private boolean partsWhole;
+    /** Unit types whose parts could not be drawn a second time: their parts are left out from then on. */
+    private final ObjectSet<UnitType> brokenParts = new ObjectSet<>();
+
+    /**
+     * The body and weapons of a unit with moving parts (RegionPart: the plates of conquer's cannon that slide apart, the
+     * blades of obviate): how far each part is moved, turned and mirrored is worked out by the game itself - its own
+     * drawing of the part, with the catching brush in its hand and the numbers UnitType.draw and Weapon.draw give it.
+     * All of it is then laid by its layers, as the game sorts it: some parts lie under their weapon, some on it.
+     */
+    private void drawParts(Unit unit, UnitLook look, float x, float y, float z, float pass, boolean whole, boolean tail){
+        UnitType type = unit.type;
+        recycle(partShots);
+        float turn = unit.rotation - 90f;
+        TextureRegion body = type.drawBody ? pick(look.body) : null;
+        if(body != null || tail && type.drawBody) addShot(body, type.region, x, y, false, turn, z, z, pass, whole);
+        Batch outer = Core.batch;
+        float sclX = Draw.xscl, sclY = Draw.yscl;
+        boolean muted = LightTap.muted, parts = !brokenParts.contains(type);
+        partsOf = look;
+        partsZ = z;
+        partsPass = pass;
+        partsWhole = whole;
+        Core.batch = catcher;
+        LightTap.muted = true;
+        try{
+            Draw.reset();
+            Draw.blend();
+            WeaponMount[] mounts = unit.mounts;
+            for(int i = 0; i < mounts.length && i < look.weapons.length; i++){
+                WeaponMount mount = mounts[i];
+                Weapon weapon = mount.weapon;
+                float at = z + weapon.layerOffset;
+                float recoil = Mathf.pow(mount.recoil, weapon.recoilPow) * weapon.recoil;
+                float aim = turn + (weapon.rotate ? mount.rotation : weapon.baseRotation);
+                float wx = x + Angles.trnsx(turn, weapon.x, weapon.y) + Angles.trnsx(aim, 0f, -recoil), wy = y + Angles.trnsy(turn, weapon.x, weapon.y) + Angles.trnsy(aim, 0f, -recoil);
+                boolean moving = parts && weapon.parts.size > 0;
+                if(moving) drawWeaponParts(mount, wx, wy, aim, at, true);
+                TextureRegion map = pick(look.weapons[i]);
+                if(map != null || weapon.region.found()) addShot(map, weapon.region, wx, wy, weapon.flipSprite, aim, at, z, pass, whole);
+                if(moving) drawWeaponParts(mount, wx, wy, aim, at, false);
+            }
+            for(int i = 0; parts && i < type.parts.size; i++){
+                DrawPart part = type.parts.get(i);
+                if(!(part instanceof RegionPart)) continue;
+                WeaponMount mount = mounts.length > part.weaponIndex ? mounts[part.weaponIndex] : null;
+                if(mount != null) DrawPart.params.set(mount.warmup, mount.reload / mount.weapon.reload, mount.smoothReload, mount.heat, mount.recoil, mount.charge, x, y, unit.rotation);
+                else DrawPart.params.set(0f, 0f, 0f, 0f, 0f, 0f, x, y, unit.rotation);
+                if(unit instanceof arc.math.Scaled s) DrawPart.params.life = s.fin();
+                Draw.z(z);
+                Draw.color();
+                part.draw(DrawPart.params);
+            }
+        }catch(Throwable t){
+            brokenParts.add(type);
+            Log.err("[mshaders] the parts of " + type.name + " could not be drawn a second time for their normal maps; they are left out", t);
+        }finally{
+            Draw.reset();
+            Draw.blend();
+            Core.batch = outer;
+            Draw.xscl = sclX;
+            Draw.yscl = sclY;
+            LightTap.muted = muted;
+            partsOf = null;
+        }
+        sortByLayer(partShots);
+        for(int i = 0; i < partShots.size; i++){
+            Shot s = partShots.get(i);
+            if((s.map == null) != cutting){
+                cutting = !cutting;
+                (cutting ? cutState : layState).run();
+            }
+            if(cutting) Draw.color();
+            else laying(s, 0f);
+            Draw.rect(cutting ? s.sprite : s.map, s.x + s.width / 2f, s.y + s.height / 2f, s.width, s.height, s.originX, s.originY, s.degrees);
+        }
+        if(cutting){
+            layState.run();
+            cutting = false;
+        }
+        recycle(partShots);
+    }
+
+    /** Weapon.draw(): the parts of a weapon that lie under it, or those on it. */
+    private static void drawWeaponParts(WeaponMount mount, float x, float y, float aim, float at, boolean under){
+        Weapon weapon = mount.weapon;
+        DrawPart.params.set(mount.warmup, mount.reload / weapon.reload, mount.smoothReload, mount.heat, mount.recoil, mount.charge, x, y, aim + 90f);
+        DrawPart.params.sideMultiplier = weapon.flipSprite ? -1 : 1;
+        for(int i = 0; i < weapon.parts.size; i++){
+            DrawPart part = weapon.parts.get(i);
+            if(part.under != under || !(part instanceof RegionPart)) continue;
+            DrawPart.params.setRecoil(part.recoilIndex >= 0 && mount.recoils != null ? mount.recoils[part.recoilIndex] : mount.recoil);
+            Draw.z(at);
+            Draw.color();
+            part.draw(DrawPart.params);
+        }
+    }
+
+    /** Notes a sprite of a unit with moving parts, turned about its middle, if it is shaded in this pass (map null: it empties the picture). */
+    private void addShot(TextureRegion map, TextureRegion sprite, float x, float y, boolean flip, float degrees, float at, float z, float pass, boolean whole){
+        if(passAt(at, z, whole) != pass) return;
+        TextureRegion of = map != null ? map : sprite;
+        float w = (map != null ? map.width / 4f : sprite.width * sprite.scl()) * (flip ? -1f : 1f), h = map != null ? map.height / 4f : sprite.height * sprite.scl();
+        partShot(map, map != null ? null : of, x - w / 2f, y - h / 2f, w / 2f, h / 2f, w, h, degrees, at);
+    }
+
+    private void partShot(TextureRegion map, TextureRegion sprite, float x, float y, float originX, float originY, float width, float height, float degrees, float z){
+        Shot s = spare.isEmpty() ? new Shot() : spare.pop();
+        s.map = map;
+        s.sprite = sprite;
+        s.x = x;
+        s.y = y;
+        s.originX = originX;
+        s.originY = originY;
+        s.width = width;
+        s.height = height;
+        s.degrees = degrees;
+        s.z = z;
+        s.shine = shine;
+        partShots.add(s);
+    }
+
+    /** A sprite of a unit's moving part, as the game has just laid it down (Catcher). */
+    private void caughtPart(TextureRegion region, float x, float y, float originX, float originY, float width, float height, float rotation, float z, float colour, Blending blend){
+        // (its outline has a sprite of its own; glow and heat are light, not surface)
+        if(!(region instanceof TextureAtlas.AtlasRegion named) || named.name == null || !partsOf.partNames.contains(named.name)) return;
+        if(blend != null && blend != Blending.normal || (Float.floatToRawIntBits(colour) >>> 24 & 0xff) < 128) return;
+        if(passAt(z, partsZ, partsWhole) != partsPass) return;
+        TextureRegion map = pick(partsOf.parts.get(named.name));
+        partShot(map, map != null ? null : region, x, y, originX, originY, width, height, rotation, z);
     }
 
     /**
@@ -1705,14 +1958,14 @@ public class Surfaces{
     }
 
     /** Weapon.draw(): each weapon at its place on the unit, turned to where it aims and pushed back by its recoil. */
-    private void drawWeapons(Unit unit, UnitLook look, float x, float y, boolean under){
+    private void drawWeapons(Unit unit, UnitLook look, float x, float y, boolean under, float z, float pass, boolean whole){
         float turn = unit.rotation - 90f;
         WeaponMount[] mounts = unit.mounts;
         for(int i = 0; i < mounts.length && i < look.weapons.length; i++){
             TextureRegion map = pick(look.weapons[i]);
             Weapon weapon = mounts[i].weapon;
-            // a weapon drawn far above its unit comes after the shading of that layer: left out
-            if((weapon.layerOffset < 0f) != under || weapon.layerOffset > 0.02f) continue;
+            // a weapon drawn far above or below its unit is shaded in the pass of the layer it is on (passAt)
+            if((weapon.layerOffset < 0f) != under || passAt(z + weapon.layerOffset, z, whole) != pass) continue;
             // a weapon under the body needs no cutting out: the body's map covers it as the body covers the weapon
             if(map == null && (under || !weapon.region.found() || cutState == null)) continue;
             float recoil = Mathf.pow(mounts[i].recoil, weapon.recoilPow) * weapon.recoil;
@@ -2062,12 +2315,17 @@ public class Surfaces{
         sortByLayer(list);
         for(int i = 0; i < list.size; i++){
             Shot s = list.get(i);
-            // The angle rides along as a colour: red = cosine, green = sine (0..1); blue says which way the sprite is
-            // mirrored (0, 1/4 = left-right, 1/2 = up-down, 3/4 = both); alpha = how glossy the block is. Read back in
-            // mshaders-normals.frag.
-            Draw.color(Mathf.cosDeg(s.degrees) * 0.5f + 0.5f, Mathf.sinDeg(s.degrees) * 0.5f + 0.5f, (s.width < 0f ? 0.25f : 0f) + (s.height < 0f ? 0.5f : 0f) + fade, s.shine);
+            laying(s, fade);
             Draw.rect(s.map, s.x + s.width / 2f, s.y + s.height / 2f, s.width, s.height, s.originX, s.originY, s.degrees);
         }
+    }
+
+    /**
+     * The angle rides along as a colour: red = cosine, green = sine (0..1); blue says which way the sprite is mirrored
+     * (0, 1/4 = left-right, 1/2 = up-down, 3/4 = both); alpha = how glossy the block is. Read back in mshaders-normals.frag.
+     */
+    private static void laying(Shot s, float fade){
+        Draw.color(Mathf.cosDeg(s.degrees) * 0.5f + 0.5f, Mathf.sinDeg(s.degrees) * 0.5f + 0.5f, (s.width < 0f ? 0.25f : 0f) + (s.height < 0f ? 0.5f : 0f) + fade, s.shine);
     }
 
     /** Which blocks have maps, by block id (draw). */
@@ -2122,7 +2380,7 @@ public class Surfaces{
     }
 
     private void recycle(Seq<Shot> list){
-        for(int i = 0; i < list.size; i++) list.get(i).map = null;
+        for(int i = 0; i < list.size; i++) list.get(i).map = list.get(i).sprite = null;
         spare.addAll(list);
         list.clear();
     }

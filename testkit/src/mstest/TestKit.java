@@ -1880,6 +1880,19 @@ public class TestKit extends Mod{
                         line("  " + a[0] + " standing at " + ux + "," + uy);
                     }
                 }
+                case "unitwarm" -> {
+                    // unitwarm=0..1: the weapons of all units as far into their shot (warm, reloading, kicked back, aimed a
+                    // little aside) - to see their moving parts moved (give it after unitat, with freeze=true)
+                    float w = Float.parseFloat(v);
+                    for(var u : mindustry.gen.Groups.unit){
+                        for(var m : u.mounts){
+                            m.warmup = m.smoothReload = m.recoil = w;
+                            m.reload = m.weapon.reload * w;
+                            if(m.recoils != null) java.util.Arrays.fill(m.recoils, w);
+                            if(m.weapon.rotate) m.rotation = 25f * w;
+                        }
+                    }
+                }
                 case "noability" -> {
                     // noability=true: the units there lose their abilities (navanax: its ball of light hides the gun under it)
                     for(var u : mindustry.gen.Groups.unit) u.abilities = new mindustry.entities.abilities.Ability[0];
