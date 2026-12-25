@@ -239,7 +239,8 @@ public class LightClusters{
             // dark maps keep the brightest light of a pixel, not the sum: the lights of a group lit only the union of
             // their own circles, each no brighter than the strongest - so the group's light is not made stronger, and
             // only a little wider than its widest (a wider, boosted light lit the whole base brighter than before)
-            r = Math.min(sum[b + WIDE] + dev * CLUSTER_WIDEN, sum[b + FAR]);
+            // (lights on the very same spot share a leaf, which has no FAR: they are as wide as the widest)
+            r = light[k] >= 0 ? sum[b + WIDE] : Math.min(sum[b + WIDE] + dev * CLUSTER_WIDEN, sum[b + FAR]);
             cr = sum[b + R]; cg = sum[b + G]; cb = sum[b + B];
             op = Math.min(sum[b + OP] * CLUSTER_OP, 1f);
             h = sum[b + H];

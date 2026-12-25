@@ -28,6 +28,8 @@ final class Mips{
     static final String key = "mshaders-mips";
     /** the textures the copies were made for (made once; again if the setting is switched on anew) */
     private static final ObjectSet<Texture> made = new ObjectSet<>();
+    /** the textures that have no copies (not laid out anew, or making them failed): never given the mipmap filter - with no copy behind it they would draw black */
+    private static final ObjectSet<Texture> without = new ObjectSet<>();
     private static boolean was, warned;
 
     private Mips(){}
@@ -48,16 +50,20 @@ final class Mips{
         if(!on){
             for(Texture t : made) t.setFilter(plain, plain);
             // (the copies are kept while only the zoom has crossed over: making them again costs a few ms)
-            if(!wanted) made.clear();
+            if(!wanted){
+                made.clear();
+                without.clear();
+            }
             was = false;
             return;
         }
         was = true;
         for(Texture t : Core.atlas.getTextures()){
+            if(without.contains(t)) continue;
             if(!made.contains(t)){
                 // (a texture the game packed with one rim pixel: its copy would show the grid of the tiles' edges)
                 if(!Repack.readyForCopies(t)){
-                    made.add(t);
+                    without.add(t);
                     if(!warned){
                         warned = true;
                         Log.info("[mshaders] mipmaps: a sprite texture was not laid out anew, it stays without copies");
@@ -74,7 +80,7 @@ final class Mips{
                     made.add(t);
                 }catch(Throwable e){
                     Log.err("[mshaders] no mipmaps for a sprite texture", e);
-                    made.add(t);
+                    without.add(t);
                     continue;
                 }
             }
