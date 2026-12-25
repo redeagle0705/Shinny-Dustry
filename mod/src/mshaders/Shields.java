@@ -340,7 +340,7 @@ public class Shields{
             for(Ability ability : unit.abilities){
                 if(ability instanceof ForceFieldAbility field && view.overlaps(unit.x - field.radius, unit.y - field.radius, field.radius * 2f, field.radius * 2f)){
                     shape(field.sides, field.rotation);
-                    note(unit.x, unit.y, field.radius, unit.id, 1f - unit.shield / Math.max(field.scaledMax(unit), 1f));
+                    note(unit.x, unit.y, field.radius, unit.id, 1f - unit.shield / Math.max(Abilities.fullShield(field, unit), 1f));
                     break;
                 }
             }

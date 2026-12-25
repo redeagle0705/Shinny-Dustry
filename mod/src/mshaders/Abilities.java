@@ -53,6 +53,23 @@ public class Abilities{
         return repairTimer != null && statusTimer != null && regenTimer != null && energyTimer != null && suppressTimer != null;
     }
 
+    /** Whether the health rule of a unit's team makes its force field larger: up to v160.8 of the game, where ForceFieldAbility.scaledMax said so. */
+    private static final boolean scaledFields = hasScaledFields();
+
+    private static boolean hasScaledFields(){
+        for(var method : ForceFieldAbility.class.getDeclaredMethods()) if(method.getName().equals("scaledMax")) return true;
+        return false;
+    }
+
+    /**
+     * What a unit's force field holds when it is whole. Since v160.9 that is the ability's own number (the health rule
+     * weakens the shots instead) and scaledMax is gone: calling it stopped the game (NoSuchMethodError), so it is
+     * worked out here for both.
+     */
+    static float fullShield(ForceFieldAbility field, Unit unit){
+        return scaledFields ? field.max * Vars.state.rules.unitHealth(unit.team) : field.max;
+    }
+
     private static Field field(Class<?> type, String name){
         try{
             Field f = type.getDeclaredField(name);
@@ -108,7 +125,7 @@ public class Abilities{
                         kind = kSuppress; r = f.range; share = read(suppressTimer, f) / Math.max(f.reload, 1f); col = f.color;
                     }else if(a instanceof ForceFieldAbility f){
                         kind = kForce; r = f.radius; col = u.type.shieldColor(u);
-                        float debt = Math.max(f.cooldown * f.regen, 0.001f), max = Math.max(f.scaledMax(u), 0.001f);
+                        float debt = Math.max(f.cooldown * f.regen, 0.001f), max = Math.max(fullShield(f, u), 0.001f);
                         // broken: growing back from -debt to 0; up: what is left of it (shown only when hurt)
                         share = u.shield <= 0f ? 1f + u.shield / debt : -u.shield / max;
                         show = u.shield <= 0f || u.shield < max * 0.98f;
