@@ -7,7 +7,8 @@
 //            red, green = which way the liquid runs (a conduit), in the picture's own frame (x right, y up).
 // v_color:   the liquid's colour; alpha = how full.
 // v_mix:     red, green = cosine and sine of the turn (0..1); blue = kind (0 conduit, 1 tank, 2 turret) + 4 if mirrored
-//            + 8 if it flows; alpha = what kind of liquid: hot (0..3) * 32 + thick (0..3) * 8 + gas * 4 + cold * 2.
+//            + 8 if it flows + 16 only the glass (a dome over what the block draws) + 32 only the liquid (its glass comes
+//            later); alpha = what kind of liquid: hot (0..3) * 32 + thick (0..3) * 8 + gas * 4 + cold * 2.
 uniform sampler2D u_texture;
 uniform vec2 u_texel;       // one texel of u_texture
 uniform float u_time;       // seconds of game time (stands still while paused)
@@ -56,6 +57,7 @@ void main(){
     float kind = mod(flags, 4.0);
     bool mirrored = mod(floor(flags / 4.0), 2.0) > 0.5;
     bool flowing = mod(floor(flags / 8.0), 2.0) > 0.5;
+    bool glassOnly = mod(floor(flags / 16.0), 2.0) > 0.5, liquidOnly = flags > 31.5;
     float style = floor(v_mix.a * 255.0 + 0.5);
     float hot = floor(style / 32.0) / 3.0;
     float thick = mod(floor(style / 8.0), 4.0) / 3.0;
@@ -195,7 +197,7 @@ void main(){
     }
     col += vec3(0.9, 0.95, 1.0) * edge * 0.22;
     float a = wet * cover;
-    if(kind > 0.5 && m.r > 0.75){
+    if(kind > 0.5 && m.r > 0.75 && !glassOnly){
         // a tank or a turret's head: where the game painted white strokes on its glass (Glass.strokes, a head's "-top";
         // red 1 in the picture) they are not to show through the liquid: covered, with the dark inside where there is
         // no liquid
@@ -224,6 +226,10 @@ void main(){
         float s = fract(dot(v_world - u_eye * 0.35, vec2(0.7071, -0.7071)) / 23.0);
         float streak = smoothstep(0.0, 0.04, s) * (1.0 - smoothstep(0.04, 0.16, s));
         glass += vec3(1.0) * streak * 0.28 * light * (1.0 - rim * 0.5);
+    }
+    if(liquidOnly){
+        glass = vec3(0.0);
+        line = 0.0;
     }
     // Glints of the lights nearby: on the glass, the same bright line as the sun's on the side turned to that light, in
     // its colour, fading with the distance; on clear liquid a soft patch of it as well.

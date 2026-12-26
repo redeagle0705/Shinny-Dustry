@@ -49,15 +49,30 @@ public class Glass{
         /** where in the sheet, pixels (the region is made once the sheet is a texture) */
         int sx, sy, pw, ph;
         float w, h;
-        /** a factory: what draws its liquids, in the order they lie over each other (null for anything else) */
-        DrawLiquidTile[] liquids;
+        /** a factory: its liquids, in the order they lie over each other (null for anything else) */
+        Pour[] liquids;
+        /** only the glass goes over the block (a dome): what is behind it is drawn by the block itself, and UnderGlass */
+        boolean dome;
     }
+
+    /** One liquid a factory shows: which (null: the one it holds), and how strongly. */
+    private record Pour(Liquid liquid, float alpha){}
+
+    /**
+     * Factories with domed glass and something moving under it - bubbles, an arc, a crucible's flame - or no liquid at
+     * all. The maker: a window whose painted shine is only straight diagonal lines is flat glass and stays as painted
+     * (cryofluid mixer); one whose shine curves round is domed, and gets the glass, "with no liquid too".
+     */
+    private static final ObjectSet<String> domes = ObjectSet.with("silicon-arc-furnace", "electrolyzer", "atmospheric-concentrator",
+        "oxidation-chamber", "carbide-crucible", "silicon-crucible");
 
     private static final int sheetSize = 512, room = 256;
     /** A conduit's shapes: blendbits 0..4; then the same with the front capped, with the back capped, with both. */
     private static final int shapesPerCap = 5;
     /** Kinds, as the shader reads them (flags, low two bits). */
     private static final int pipe = 0, tank = 1, turret = 2;
+    /** Flags beside the kind: only the glass (nothing behind it covered), only the liquid (the glass comes later). */
+    private static final int glassOnly = 16, liquidOnly = 32;
 
     private static boolean built, failed;
     private static Pixmap sheet;
@@ -148,9 +163,9 @@ public class Glass{
         for(int y = y0; y <= y1; y++){
             for(int x = x0; x <= x1; x++){
                 Building build = Vars.world.tile(x, y).build;
-                if(build == null || build.tile.x != x || build.tile.y != y || build.liquids == null) continue;
+                if(build == null || build.tile.x != x || build.tile.y != y) continue;
                 Shape[] of = build.block.id < shapesById.length ? shapesById[build.block.id] : null;
-                if(of == null) continue;
+                if(of == null || (build.liquids == null && (of[0] == null || !of[0].dome))) continue;
                 // what the game leaves out (BlockRenderer.drawBlocks): nothing the fog of war hides
                 if(build.inFogTo(Vars.player.team()) && !build.wasVisible) continue;
                 if(build instanceof Turret.TurretBuild){
@@ -184,6 +199,11 @@ public class Glass{
     }
 
     private static boolean draw(Building build, Shape[] of){
+        if(of[0] != null && of[0].dome){
+            put(null, Color.white, 0f, 0f, tank | glassOnly, false, false);
+            Draw.rect(of[0].region, build.x, build.y, of[0].w, of[0].h);
+            return true;
+        }
         Liquid liquid = build.liquids.current();
         if(build instanceof Conduit.ConduitBuild p){
             if(p.blendbits < 0 || p.blendbits >= shapesPerCap) return false;
@@ -208,7 +228,7 @@ public class Glass{
         Shape s = build.block instanceof mindustry.world.blocks.distribution.DirectionLiquidBridge ? of[Mathf.mod(build.rotation, of.length)] : of[0];
         if(s == null) return false;
         if(s.liquids != null){
-            putFactory(build, s.liquids);
+            putFactory(build, s.liquids, tank);
             Draw.rect(s.region, build.x, build.y, s.w, s.h);
             return true;
         }
@@ -223,11 +243,11 @@ public class Glass{
      * A factory's window: its liquids lie over each other (DrawLiquidTile.draw: each at amount / capacity). Shown as one:
      * the colours laid over each other as the game does, the kind (hot, cold, thick) of the fullest.
      */
-    private static void putFactory(Building build, DrawLiquidTile[] tiles){
+    private static void putFactory(Building build, Pour[] pours, int kind){
         Liquid most = null;
         float fill = 0f;
-        for(DrawLiquidTile t : tiles){
-            Liquid liquid = t.drawLiquid != null ? t.drawLiquid : build.liquids.current();
+        for(Pour t : pours){
+            Liquid liquid = t.liquid != null ? t.liquid : build.liquids.current();
             float f = Mathf.clamp(build.liquids.get(liquid) / Math.max(build.block.liquidCapacity, 0.0001f) * t.alpha);
             // (over an empty one only the new colour counts)
             if(most == null) Tmp.c3.set(liquid.color);
@@ -237,7 +257,33 @@ public class Glass{
                 fill = f;
             }
         }
-        put(most, Tmp.c3, fill > 0.001f ? fill : 0f, 0f, tank, false, false);
+        put(most, Tmp.c3, fill > 0.001f ? fill : 0f, 0f, kind, false, false);
+    }
+
+    /**
+     * The liquid of a dome, put among the block's own parts right after the game's liquid: what moves in it (bubbles)
+     * is drawn after this and stays in front of it, and the glass comes over all of it (drawBlocks).
+     */
+    private static class UnderGlass extends DrawBlock{
+        final Shape shape;
+
+        UnderGlass(Shape shape){
+            this.shape = shape;
+        }
+
+        @Override
+        public void draw(Building build){
+            if(!drawsHeads() || build.liquids == null) return;
+            Draw.draw(Draw.z(), () -> {
+                begin();
+                try{
+                    putFactory(build, shape.liquids, tank | liquidOnly);
+                    Draw.rect(shape.region, build.x, build.y, shape.w, shape.h);
+                }finally{
+                    end();
+                }
+            });
+        }
     }
 
     /** The heads left to the pass above all turrets (headPass): turrets whose drawer could not be taken over (OwnHead). */
@@ -330,7 +376,8 @@ public class Glass{
     /**
      * What one window needs, as the colours of its sprite:
      *   colour       the liquid's colour, alpha = how full;
-     *   mix colour   red, green = cosine and sine of the turn (0..1), blue = kind + 4 if mirrored + 8 if it flows,
+     *   mix colour   red, green = cosine and sine of the turn (0..1), blue = kind + 4 if mirrored + 8 if it flows
+     *                + 16 glass only + 32 liquid only,
      *                alpha = what kind of liquid (style).
      */
     private static void put(Liquid liquid, float fill, float degrees, int kind, boolean mirrored, boolean flowing){
@@ -342,7 +389,7 @@ public class Glass{
         int flags = kind + (mirrored ? 4 : 0) + (flowing ? 8 : 0);
         // (+ 0.5: the colour is packed as 255 * value cut down to a whole number)
         Tmp.c2.set(Mathf.cosDeg(degrees) * 0.5f + 0.5f, Mathf.sinDeg(degrees) * 0.5f + 0.5f, (flags + 0.5f) / 255f, 1f);
-        Draw.mixcol(Tmp.c2, (style(liquid) + 0.5f) / 255f);
+        Draw.mixcol(Tmp.c2, ((liquid == null ? 0 : style(liquid)) + 0.5f) / 255f);
     }
 
     /**
@@ -441,11 +488,14 @@ public class Glass{
                     Log.err("[mshaders] glass of " + block.name + " left out", e);
                 }
             }
-            // (after all of those: should the sheet run full, a factory goes without)
-            for(Block block : Vars.content.blocks()){
-                if(shapes.containsKey(block) || block instanceof Turret || !block.hasLiquids) continue;
+            // (after all of those: should the sheet run full, a factory goes without. With the game's own sprites - ArtSwitch -
+            // factories stay as the game has them: the shine painted on their windows does not come off cleanly)
+            if(ArtSwitch.on) for(Block block : Vars.content.blocks()){
+                boolean dome = domes.contains(block.name);
+                if(shapes.containsKey(block) || block instanceof Turret || !(block.hasLiquids || dome)) continue;
                 try{
-                    factory(block, buffer, pixels);
+                    if(dome) dome(block, buffer, pixels);
+                    else factory(block, buffer, pixels);
                 }catch(Throwable e){
                     Log.err("[mshaders] glass of " + block.name + " left out", e);
                 }
@@ -690,14 +740,119 @@ public class Glass{
         }
         Shape s = shape(seen, open, w, h, false, marked);
         if(s == null) return;
-        s.liquids = liquids.toArray();
+        s.liquids = liquids.map(t -> new Pour(t.drawLiquid, t.alpha)).toArray(Pour.class);
         shapes.put(block, new Shape[]{s});
+    }
+
+    /**
+     * A factory with domed glass (domes): the gap in its own sprite, less what lies over it (output pieces, for all four
+     * ways they can face). Its liquid, if it shows one, is drawn in its place among the parts (UnderGlass).
+     * With the painted shine still in the sprite (the game's own sprites, without the ones of this mod) it is left as
+     * the game has it: the shine could only be painted over together with what moves behind it.
+     */
+    private static void dome(Block block, FrameBuffer buffer, ByteBuffer pixels){
+        DrawBlock[] parts = drawersOf(block);
+        TextureRegion top = block.region;
+        if(parts == null || top == null || !top.found()) return;
+        int w = wide(top), h = tall(top);
+        float[] over = read(top, w, h, buffer, pixels), under = null, shut = new float[w * h];
+        if(over == null || w != h) return;
+        Seq<Pour> pours = new Seq<>(Pour.class);
+        int after = -1;
+        for(int k = 0; k < parts.length; k++){
+            DrawBlock part = parts[k];
+            if(part instanceof DrawLiquidTile t){
+                pours.add(new Pour(t.drawLiquid, t.alpha));
+                after = k + 1;
+            }else if(part instanceof DrawLiquidRegion t){
+                pours.add(new Pour(t.drawLiquid, t.alpha));
+                after = k + 1;
+            }else if(part instanceof DrawRegion r && under == null && r.region != null && r.region.found() && r.region != top && r.rotateSpeed == 0f){
+                under = read(r.region, w, h, buffer, pixels);
+            }else if(part instanceof DrawHeatOutput o){
+                for(TextureRegion piece : new TextureRegion[]{o.top1, o.top2}) lay(shut, piece, w, h, buffer, pixels);
+            }else if(part instanceof DrawLiquidOutputs o && o.liquidOutputRegions != null){
+                for(TextureRegion[] row : o.liquidOutputRegions) for(TextureRegion piece : row) lay(shut, piece, w, h, buffer, pixels);
+            }
+        }
+        float[] open;
+        if(under == null){
+            open = pits(over, w, h);
+        }else{
+            open = new float[w * h];
+            for(int i = 0; i < open.length; i++) open[i] = under[i * 4 + 3] * (1f - over[i * 4 + 3]);
+            for(boolean stroke : strokes(open, over, under, w, h)) if(stroke) return;
+        }
+        float[] seen = open.clone();
+        for(int i = 0; i < seen.length; i++) seen[i] *= 1f - shut[i];
+        Shape s = shape(seen, open, w, h, false, null);
+        if(s == null){
+            Log.warn("[mshaders] no glass on @: no window found, or no room for it", block.name);
+            return;
+        }
+        s.dome = true;
+        if(pours.size > 0){
+            s.liquids = pours.toArray();
+            Seq<DrawBlock> more = new Seq<>(DrawBlock.class);
+            more.addAll(parts);
+            more.insert(after, new UnderGlass(s));
+            ((DrawMulti)drawerOf(block)).drawers = more.toArray();
+        }
+        shapes.put(block, new Shape[]{s});
+    }
+
+    /** Adds to "shut" what a piece covers that is drawn turned to any of the four sides. */
+    private static void lay(float[] shut, TextureRegion piece, int w, int h, FrameBuffer buffer, ByteBuffer pixels){
+        if(piece == null || !piece.found()) return;
+        float[] a = read(piece, w, h, buffer, pixels);
+        if(a != null) for(int rot = 0; rot < 4; rot++) close(shut, a, w, rot);
+    }
+
+    /**
+     * The round openings of a sprite without gaps (silicon crucible: painted, near black, the flame laid over them): the
+     * dark patches that are about as wide as high and fill most of that square - not the dark bands round them.
+     */
+    private static float[] pits(float[] over, int w, int h){
+        float[] open = new float[w * h];
+        boolean[] dark = new boolean[w * h], done = new boolean[w * h];
+        for(int i = 0; i < dark.length; i++) dark[i] = over[i * 4 + 3] > 0.5f && over[i * 4] * 0.3f + over[i * 4 + 1] * 0.55f + over[i * 4 + 2] * 0.15f < 0.26f;
+        IntSeq patch = new IntSeq();
+        for(int from = 0; from < dark.length; from++){
+            if(!dark[from] || done[from]) continue;
+            patch.clear();
+            patch.add(from);
+            done[from] = true;
+            int x0 = w, x1 = 0, y0 = h, y1 = 0;
+            for(int k = 0; k < patch.size; k++){
+                int i = patch.get(k), x = i % w, y = i / w;
+                x0 = Math.min(x0, x);
+                x1 = Math.max(x1, x);
+                y0 = Math.min(y0, y);
+                y1 = Math.max(y1, y);
+                for(int d = 0; d < 4; d++){
+                    int px = x + (d == 0 ? 1 : d == 1 ? -1 : 0), py = y + (d == 2 ? 1 : d == 3 ? -1 : 0);
+                    if(px < 0 || py < 0 || px >= w || py >= h) continue;
+                    int j = py * w + px;
+                    if(!dark[j] || done[j]) continue;
+                    done[j] = true;
+                    patch.add(j);
+                }
+            }
+            int pw = x1 - x0 + 1, ph = y1 - y0 + 1;
+            if(pw < 6 || ph < 6 || Math.abs(pw - ph) > 2 || patch.size < pw * ph * 0.7f) continue;
+            for(int k = 0; k < patch.size; k++) open[patch.get(k)] = 1f;
+        }
+        return open;
     }
 
     /** The parts a block is drawn from (the "drawer" of factories, generators and the like), or null. */
     private static DrawBlock[] drawersOf(Block block){
+        return drawerOf(block) instanceof DrawMulti m ? m.drawers : null;
+    }
+
+    private static Object drawerOf(Block block){
         try{
-            return block.getClass().getField("drawer").get(block) instanceof DrawMulti m ? m.drawers : null;
+            return block.getClass().getField("drawer").get(block);
         }catch(NoSuchFieldException | IllegalAccessException e){
             return null;
         }
