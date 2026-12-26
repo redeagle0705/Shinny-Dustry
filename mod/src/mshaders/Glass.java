@@ -64,7 +64,12 @@ public class Glass{
      * (cryofluid mixer); one whose shine curves round is domed, and gets the glass, "with no liquid too".
      */
     private static final ObjectSet<String> domes = ObjectSet.with("silicon-arc-furnace", "electrolyzer", "atmospheric-concentrator",
-        "oxidation-chamber", "carbide-crucible", "silicon-crucible", "surge-crucible", "cyanogen-synthesizer");
+        "oxidation-chamber", "carbide-crucible", "silicon-crucible", "surge-crucible", "cyanogen-synthesizer",
+        "neoplasia-reactor");
+    /** Of these, the ones with glass over the middle only, and how far out it reaches (sprite pixels): the neoplasia reactor's
+     * four outer openings have no shine painted, they are plain holes. What is under this glass is no liquid of the game's
+     * (a still piece lies over it there), so the liquid stays as the game draws it. */
+    private static final ObjectMap<String, Integer> middleOnly = ObjectMap.of("neoplasia-reactor", 14);
 
     private static final int sheetSize = 1024, room = 256;
     /** A conduit's shapes: blendbits 0..4; then the same with the front capped, with the back capped, with both. */
@@ -793,6 +798,11 @@ public class Glass{
             open = new float[w * h];
             for(int i = 0; i < open.length; i++) open[i] = under[i * 4 + 3] * (1f - over[i * 4 + 3]);
             for(boolean stroke : strokes(open, over, under, w, h)) if(stroke) return;
+        }
+        Integer reach = middleOnly.get(block.name);
+        if(reach != null){
+            for(int i = 0; i < open.length; i++) if(Mathf.dst(i % w + 0.5f, i / w + 0.5f, w / 2f, h / 2f) > reach) open[i] = 0f;
+            pours.clear();
         }
         float[] seen = open.clone();
         for(int i = 0; i < seen.length; i++) seen[i] *= 1f - shut[i];
