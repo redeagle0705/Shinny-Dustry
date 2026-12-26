@@ -21,8 +21,9 @@ import mindustry.world.draw.*;
 import java.nio.*;
 
 /**
- * Liquid behind glass: the window of a conduit, of a liquid router or tank, and of a liquid turret's head (wave,
- * tsunami) - one look for all of them ("one glass and liquid effect, used by all").
+ * Liquid behind glass: the window of a conduit, of a liquid router or tank, of a factory that shows its liquid
+ * (slag heater, melter), and of a liquid turret's head (wave, tsunami) - one look for all of them ("one glass and
+ * liquid effect, used by all").
  *
  * The game shows the liquid in these as a flat colour (or its liquid animation) seen through a gap in the sprite laid
  * over it, with a few white strokes painted on as the shine of the glass. Here every such window is drawn once more,
@@ -48,6 +49,8 @@ public class Glass{
         /** where in the sheet, pixels (the region is made once the sheet is a texture) */
         int sx, sy, pw, ph;
         float w, h;
+        /** a factory: what draws its liquids, in the order they lie over each other (null for anything else) */
+        DrawLiquidTile[] liquids;
     }
 
     private static final int sheetSize = 512, room = 256;
@@ -204,11 +207,37 @@ public class Glass{
         // a liquid bridge: the window for the way it faces (its arrow left out); else the one window
         Shape s = build.block instanceof mindustry.world.blocks.distribution.DirectionLiquidBridge ? of[Mathf.mod(build.rotation, of.length)] : of[0];
         if(s == null) return false;
+        if(s.liquids != null){
+            putFactory(build, s.liquids);
+            Draw.rect(s.region, build.x, build.y, s.w, s.h);
+            return true;
+        }
         // LiquidRouter.LiquidRouterBuild.draw (and the bridge's): tiled liquid frames at amount / capacity, not turned
         float amount = build.liquids.currentAmount();
         put(liquid, amount > 0.001f ? amount / build.block.liquidCapacity : 0f, 0f, tank, false, false);
         Draw.rect(s.region, build.x, build.y, s.w, s.h);
         return true;
+    }
+
+    /**
+     * A factory's window: its liquids lie over each other (DrawLiquidTile.draw: each at amount / capacity). Shown as one:
+     * the colours laid over each other as the game does, the kind (hot, cold, thick) of the fullest.
+     */
+    private static void putFactory(Building build, DrawLiquidTile[] tiles){
+        Liquid most = null;
+        float fill = 0f;
+        for(DrawLiquidTile t : tiles){
+            Liquid liquid = t.drawLiquid != null ? t.drawLiquid : build.liquids.current();
+            float f = Mathf.clamp(build.liquids.get(liquid) / Math.max(build.block.liquidCapacity, 0.0001f) * t.alpha);
+            // (over an empty one only the new colour counts)
+            if(most == null) Tmp.c3.set(liquid.color);
+            else Tmp.c3.lerp(liquid.color, fill <= 0f ? 1f : f);
+            if(most == null || f > fill){
+                most = liquid;
+                fill = f;
+            }
+        }
+        put(most, Tmp.c3, fill > 0.001f ? fill : 0f, 0f, tank, false, false);
     }
 
     /** The heads left to the pass above all turrets (headPass): turrets whose drawer could not be taken over (OwnHead). */
@@ -305,7 +334,10 @@ public class Glass{
      *                alpha = what kind of liquid (style).
      */
     private static void put(Liquid liquid, float fill, float degrees, int kind, boolean mirrored, boolean flowing){
-        Color c = liquid.color;
+        put(liquid, liquid.color, fill, degrees, kind, mirrored, flowing);
+    }
+
+    private static void put(Liquid liquid, Color c, float fill, float degrees, int kind, boolean mirrored, boolean flowing){
         Draw.color(c.r, c.g, c.b, Mathf.clamp(fill));
         int flags = kind + (mirrored ? 4 : 0) + (flowing ? 8 : 0);
         // (+ 0.5: the colour is packed as 255 * value cut down to a whole number)
@@ -405,6 +437,15 @@ public class Glass{
                     else if(block instanceof LiquidRouter r) router(r, buffer, pixels);
                     else if(block instanceof mindustry.world.blocks.distribution.DirectionLiquidBridge b) bridge(b, buffer, pixels);
                     else if(block instanceof Turret t && t.drawer instanceof DrawTurret d) turret(t, d, buffer, pixels);
+                }catch(Throwable e){
+                    Log.err("[mshaders] glass of " + block.name + " left out", e);
+                }
+            }
+            // (after all of those: should the sheet run full, a factory goes without)
+            for(Block block : Vars.content.blocks()){
+                if(shapes.containsKey(block) || block instanceof Turret || !block.hasLiquids) continue;
+                try{
+                    factory(block, buffer, pixels);
                 }catch(Throwable e){
                     Log.err("[mshaders] glass of " + block.name + " left out", e);
                 }
@@ -578,6 +619,103 @@ public class Glass{
             any |= of[rot] != null;
         }
         if(any) shapes.put(b, of);
+    }
+
+    /**
+     * A factory that shows its liquid (DrawMulti: a floor, DrawLiquidTile, the block's own sprite over it with a gap in
+     * it - slag heater, melter): the gap is the window. It is drawn after the whole block, so only for one with
+     * nothing moving under or over the gap: a spinner, bubbles or a piston there would vanish behind the liquid. Still
+     * parts over it (the heat arrow, for all four ways it can face) are left out of the window; glows come later still.
+     * (The cryofluid mixer is not taken: one of its liquid parts is a subclass, not DrawLiquidTile itself.)
+     */
+    private static void factory(Block block, FrameBuffer buffer, ByteBuffer pixels){
+        DrawBlock[] parts = drawersOf(block);
+        if(parts == null || (block.rotate && block.rotateDraw)) return;
+        boolean any = false;
+        for(DrawBlock part : parts) any |= part instanceof DrawLiquidTile;
+        TextureRegion top = block.region;
+        if(!any || top == null || !top.found()) return;
+        int w = wide(top), h = tall(top);
+        if(w != h) return;
+        Seq<DrawLiquidTile> liquids = new Seq<>(DrawLiquidTile.class);
+        float[] under = null, over = null, shut = new float[w * h];
+        boolean[] wet = new boolean[w * h];
+        for(DrawBlock part : parts){
+            Class<?> kind = part.getClass();
+            if(kind == DrawLiquidTile.class){
+                // (over the block's own sprite it is no window)
+                if(over != null) return;
+                DrawLiquidTile t = (DrawLiquidTile)part;
+                // DrawLiquidTile.load: a side without a padding of its own has the common one (4 pixels a unit)
+                float l = (t.padLeft < 0 ? t.padding : t.padLeft) * 4f, r = (t.padRight < 0 ? t.padding : t.padRight) * 4f;
+                float u = (t.padTop < 0 ? t.padding : t.padTop) * 4f, d = (t.padBottom < 0 ? t.padding : t.padBottom) * 4f;
+                for(int y = 0; y < h; y++){
+                    for(int x = 0; x < w; x++){
+                        if(x + 0.5f >= l && x + 0.5f <= w - r && y + 0.5f >= d && y + 0.5f <= h - u) wet[y * w + x] = true;
+                    }
+                }
+                liquids.add(t);
+            }else if(kind == DrawDefault.class){
+                over = read(top, w, h, buffer, pixels);
+                if(over == null) return;
+            }else if(kind == DrawRegion.class){
+                DrawRegion r = (DrawRegion)part;
+                if(r.rotateSpeed != 0f || r.x != 0f || r.y != 0f || r.rotation != 0f || r.buildingRotate || r.region == null || !r.region.found()) return;
+                float[] still = read(r.region, w, h, buffer, pixels);
+                if(still == null) return;
+                if(!liquids.isEmpty()) close(shut, still, w, 0);
+                else if(under == null) under = still;
+                else for(int i = 3; i < under.length; i += 4) under[i] = Math.max(under[i], still[i]);
+            }else if(kind == DrawHeatOutput.class){
+                DrawHeatOutput o = (DrawHeatOutput)part;
+                for(TextureRegion arrow : new TextureRegion[]{o.top1, o.top2}){
+                    if(arrow == null || !arrow.found()) continue;
+                    float[] a = read(arrow, w, h, buffer, pixels);
+                    if(a == null) return;
+                    for(int rot = 0; rot < 4; rot++) close(shut, a, w, rot);
+                }
+            }else if(!(kind == DrawHeatInput.class || (kind == DrawHeatRegion.class && ((DrawHeatRegion)part).layer >= Layer.blockCracks)
+                || (kind == DrawGlowRegion.class && ((DrawGlowRegion)part).layer >= Layer.blockCracks))){
+                return;
+            }
+        }
+        if(under == null || over == null) return;
+        float[] open = new float[w * h];
+        for(int i = 0; i < open.length; i++) open[i] = wet[i] ? under[i * 4 + 3] * (1f - over[i * 4 + 3]) : 0f;
+        boolean[] marked = strokes(open, over, under, w, h);
+        float[] seen = open.clone();
+        for(int i = 0; i < seen.length; i++){
+            seen[i] *= 1f - shut[i];
+            if(shut[i] > 0.3f) marked[i] = false;
+        }
+        Shape s = shape(seen, open, w, h, false, marked);
+        if(s == null) return;
+        s.liquids = liquids.toArray();
+        shapes.put(block, new Shape[]{s});
+    }
+
+    /** The parts a block is drawn from (the "drawer" of factories, generators and the like), or null. */
+    private static DrawBlock[] drawersOf(Block block){
+        try{
+            return block.getClass().getField("drawer").get(block) instanceof DrawMulti m ? m.drawers : null;
+        }catch(NoSuchFieldException | IllegalAccessException e){
+            return null;
+        }
+    }
+
+    /** Adds to "shut" what a square sprite covers, turned rot * 90 degrees anticlockwise (Draw.rect). */
+    private static void close(float[] shut, float[] sprite, int w, int rot){
+        for(int y = 0; y < w; y++){
+            for(int x = 0; x < w; x++){
+                int sx = x, sy = y;
+                for(int k = 0; k < rot; k++){
+                    int nx = sy, ny = w - 1 - sx;
+                    sx = nx;
+                    sy = ny;
+                }
+                shut[y * w + x] = Math.max(shut[y * w + x], sprite[(sy * w + sx) * 4 + 3]);
+            }
+        }
     }
 
     /**
