@@ -57,7 +57,8 @@ void main(){
     float kind = mod(flags, 4.0);
     bool mirrored = mod(floor(flags / 4.0), 2.0) > 0.5;
     bool flowing = mod(floor(flags / 8.0), 2.0) > 0.5;
-    bool glassOnly = mod(floor(flags / 16.0), 2.0) > 0.5, liquidOnly = flags > 31.5;
+    bool glassOnly = mod(floor(flags / 16.0), 2.0) > 0.5, liquidOnly = mod(floor(flags / 32.0), 2.0) > 0.5;
+    bool faintLine = flags > 63.5;
     float style = floor(v_mix.a * 255.0 + 0.5);
     float hot = floor(style / 32.0) / 3.0;
     float thick = mod(floor(style / 8.0), 4.0) / 3.0;
@@ -218,7 +219,7 @@ void main(){
     float facing = dot(out_, u_sunDir);
     float slide = 0.08 * sin(dot(u_eye, vec2(0.7071, -0.7071)) / 37.0);
     float off = (rim - (0.62 + slide)) / 0.07;
-    float line = exp(-off * off);
+    float line = exp(-off * off) * (faintLine ? 0.25 : 1.0);
     float light = 0.35 + 0.65 * u_day;
     glass += vec3(1.0) * line * (smoothstep(0.0, 0.6, facing) * 0.55 + smoothstep(0.0, 0.6, -facing) * 0.12) * light;
     if(kind > 0.5){

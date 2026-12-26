@@ -77,7 +77,7 @@ public class Glass{
     /** Kinds, as the shader reads them (flags, low two bits). */
     private static final int pipe = 0, tank = 1, turret = 2;
     /** Flags beside the kind: only the glass (nothing behind it covered), only the liquid (the glass comes later). */
-    private static final int glassOnly = 16, liquidOnly = 32;
+    private static final int glassOnly = 16, liquidOnly = 32, faintLine = 64;
 
     private static boolean built, failed;
     private static Pixmap sheet;
@@ -230,7 +230,8 @@ public class Glass{
             return true;
         }
         // a liquid bridge: the window for the way it faces (its arrow left out); else the one window
-        Shape s = build.block instanceof mindustry.world.blocks.distribution.DirectionLiquidBridge ? of[Mathf.mod(build.rotation, of.length)] : of[0];
+        boolean bridge = build.block instanceof mindustry.world.blocks.distribution.DirectionLiquidBridge;
+        Shape s = bridge ? of[Mathf.mod(build.rotation, of.length)] : of[0];
         if(s == null) return false;
         if(s.liquids != null){
             putFactory(build, s.liquids, tank);
@@ -239,7 +240,9 @@ public class Glass{
         }
         // LiquidRouter.LiquidRouterBuild.draw (and the bridge's): tiled liquid frames at amount / capacity, not turned
         float amount = build.liquids.currentAmount();
-        put(liquid, amount > 0.001f ? amount / build.block.liquidCapacity : 0f, 0f, tank, false, false);
+        put(liquid, amount > 0.001f ? amount / build.block.liquidCapacity : 0f, 0f,
+            // (a bridge's white arrow fills its small window: a full bright line beside it ran into it)
+            bridge ? tank | faintLine : tank, false, false);
         Draw.rect(s.region, build.x, build.y, s.w, s.h);
         return true;
     }
@@ -382,7 +385,7 @@ public class Glass{
      * What one window needs, as the colours of its sprite:
      *   colour       the liquid's colour, alpha = how full;
      *   mix colour   red, green = cosine and sine of the turn (0..1), blue = kind + 4 if mirrored + 8 if it flows
-     *                + 16 glass only + 32 liquid only,
+     *                + 16 glass only + 32 liquid only + 64 a fainter bright line,
      *                alpha = what kind of liquid (style).
      */
     private static void put(Liquid liquid, float fill, float degrees, int kind, boolean mirrored, boolean flowing){

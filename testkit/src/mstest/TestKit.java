@@ -1587,6 +1587,10 @@ public class TestKit extends Mod{
                         if(bd instanceof mindustry.world.blocks.distribution.Conveyor.ConveyorBuild cb){
                             for(int q = 0; q < many; q++) if(cb.acceptStack(item, 1, null) > 0) cb.handleStack(item, 1, null);
                             n++;
+                        }else if(bd instanceof mindustry.world.blocks.distribution.Duct.DuctBuild db){
+                            // a duct: one item in it
+                            if(db.current == null){ db.items.add(item, 1); db.current = item; }
+                            n++;
                         }else if(bd instanceof mindustry.world.blocks.distribution.StackConveyor.StackConveyorBuild sb){
                             // a plastanium conveyor: one bundle on it, standing where it is
                             sb.items.add(item, 10);
