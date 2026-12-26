@@ -439,6 +439,14 @@ public class TestKit extends Mod{
                             // (and what turns in it, turns)
                             if(!Vars.state.isPaused()) g.totalProgress += warmCrafters * Time.delta;
                         }
+                        if(bd instanceof mindustry.world.blocks.power.ConsumeGenerator.ConsumeGeneratorBuild g){
+                            g.warmup = g.productionEfficiency = warmCrafters;
+                            if(!Vars.state.isPaused()) g.totalTime += warmCrafters * Time.delta;
+                        }
+                        if(bd instanceof mindustry.world.blocks.production.WallCrafter.WallCrafterBuild g){
+                            g.warmup = warmCrafters;
+                            if(!Vars.state.isPaused()) g.totalTime += warmCrafters * Time.delta;
+                        }
                         if(bd instanceof mindustry.world.blocks.power.ThermalGenerator.ThermalGeneratorBuild g) g.sum = g.productionEfficiency = warmCrafters;
                     }
                 }
