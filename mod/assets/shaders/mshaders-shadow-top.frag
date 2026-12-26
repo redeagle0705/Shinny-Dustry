@@ -230,10 +230,15 @@ void main(){
         shade /= 1.0 + max(lamp.r, max(lamp.g, lamp.b)) * u_fillK;
     }
     // (the larger of the two, as on the ground: mshaders-shadow.frag)
-    float a = max(shade * u_strength, occl);
 #ifdef PROP
-    gl_FragColor = vec4(0.0, 0.0, 0.0, a * sprite);
+    gl_FragColor = vec4(0.0, 0.0, 0.0, max(shade * u_strength, occl) * sprite);
 #else
-    gl_FragColor = vec4(0.0, 0.0, 0.0, a);
+    // Paler than the sun shadow on the ground, and with a little of the blue of the sky: a gap one tile wide between
+    // tall blocks lies in their shadow from edge to edge whichever way the sun stands, and a dark grey block in it was
+    // all but black (a row of duos on both sides). Of now / -25% / -40% / -55% the maker chose -40%. The dark rim
+    // between blocks (occl) is not from the sun and keeps its strength and its black.
+    float sunny = shade * u_strength * 0.6;
+    vec3 sky = vec3(0.12, 0.20, 0.42) * 0.32 * clamp((sunny - occl) / max(sunny, 0.001) + 0.5, 0.0, 1.0);
+    gl_FragColor = vec4(sky, max(sunny, occl));
 #endif
 }
