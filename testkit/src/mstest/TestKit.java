@@ -1840,9 +1840,10 @@ public class TestKit extends Mod{
                     }
                 }
                 case "contentlist" -> {
-                    // contentlist=PATH: the Serpulo buildings and units (shown, not hidden) to a text file, one a line:
+                    // contentlist=PATH[@erekir]: the Serpulo (or Erekir) buildings and units (shown, not hidden) to a text file, one a line:
                     // block NAME CATEGORY SIZE / unit NAME KIND - for the sheet of what has no normal map yet
-                    var serpulo = mindustry.content.Planets.serpulo;
+                    boolean onErekir = v.endsWith("@erekir");
+                    var serpulo = onErekir ? mindustry.content.Planets.erekir : mindustry.content.Planets.serpulo;
                     var out = new StringBuilder();
                     for(var b : Vars.content.blocks()){
                         if(!b.hasBuilding() || b.isHidden() || !b.isOnPlanet(serpulo) || !b.isVisible()) continue;
@@ -1852,7 +1853,7 @@ public class TestKit extends Mod{
                         if(u.isHidden() || !u.isOnPlanet(serpulo)) continue;
                         out.append("unit ").append(u.name).append(' ').append(u.constructor.get().getClass().getSimpleName()).append('\n');
                     }
-                    Core.files.absolute(v).writeString(out.toString());
+                    Core.files.absolute(onErekir ? v.substring(0, v.length() - 7) : v).writeString(out.toString());
                     line("  content list written to " + v);
                 }
                 case "freeze" -> freeze = Boolean.parseBoolean(v);
