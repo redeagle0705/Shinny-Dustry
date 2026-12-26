@@ -64,9 +64,9 @@ public class Glass{
      * (cryofluid mixer); one whose shine curves round is domed, and gets the glass, "with no liquid too".
      */
     private static final ObjectSet<String> domes = ObjectSet.with("silicon-arc-furnace", "electrolyzer", "atmospheric-concentrator",
-        "oxidation-chamber", "carbide-crucible", "silicon-crucible");
+        "oxidation-chamber", "carbide-crucible", "silicon-crucible", "surge-crucible", "cyanogen-synthesizer");
 
-    private static final int sheetSize = 512, room = 256;
+    private static final int sheetSize = 1024, room = 256;
     /** A conduit's shapes: blendbits 0..4; then the same with the front capped, with the back capped, with both. */
     private static final int shapesPerCap = 5;
     /** Kinds, as the shader reads them (flags, low two bits). */
@@ -273,7 +273,7 @@ public class Glass{
 
         @Override
         public void draw(Building build){
-            if(!drawsHeads() || build.liquids == null) return;
+            if(!drawsHeads() || build.liquids == null || shape.region == null) return;
             Draw.draw(Draw.z(), () -> {
                 begin();
                 try{
@@ -759,14 +759,25 @@ public class Glass{
         if(over == null || w != h) return;
         Seq<Pour> pours = new Seq<>(Pour.class);
         int after = -1;
+        // where the liquid is, if the game has a picture of it (surge crucible: only in the middle one of its five openings)
+        float[] pool = null;
+        boolean all = false;
         for(int k = 0; k < parts.length; k++){
             DrawBlock part = parts[k];
             if(part instanceof DrawLiquidTile t){
                 pours.add(new Pour(t.drawLiquid, t.alpha));
                 after = k + 1;
+                all = true;
             }else if(part instanceof DrawLiquidRegion t){
                 pours.add(new Pour(t.drawLiquid, t.alpha));
                 after = k + 1;
+                float[] a = t.liquid == null || !t.liquid.found() ? null : read(t.liquid, w, h, buffer, pixels);
+                if(a == null){
+                    all = true;
+                }else{
+                    if(pool == null) pool = new float[w * h];
+                    for(int i = 0; i < pool.length; i++) pool[i] = Math.max(pool[i], a[i * 4 + 3]);
+                }
             }else if(part instanceof DrawRegion r && under == null && r.region != null && r.region.found() && r.region != top && r.rotateSpeed == 0f){
                 under = read(r.region, w, h, buffer, pixels);
             }else if(part instanceof DrawHeatOutput o){
@@ -791,14 +802,28 @@ public class Glass{
             return;
         }
         s.dome = true;
-        if(pours.size > 0){
-            s.liquids = pours.toArray();
+        Shape wet = s;
+        if(pool != null && !all){
+            float[] seenWet = seen.clone(), openWet = open.clone();
+            boolean part = false;
+            for(int i = 0; i < pool.length; i++){
+                part |= open[i] > 0.5f && pool[i] < 0.5f;
+                seenWet[i] *= pool[i];
+                openWet[i] *= pool[i];
+            }
+            // (behind every window: the same picture does for both)
+            if(part) wet = shape(seenWet, openWet, w, h, false, null);
+            if(wet == null) Log.warn("[mshaders] the liquid of @ stays as the game has it: no room for it", block.name);
+        }
+        if(pours.size > 0 && wet != null){
+            wet.liquids = pours.toArray();
             Seq<DrawBlock> more = new Seq<>(DrawBlock.class);
             more.addAll(parts);
-            more.insert(after, new UnderGlass(s));
+            more.insert(after, new UnderGlass(wet));
             ((DrawMulti)drawerOf(block)).drawers = more.toArray();
         }
-        shapes.put(block, new Shape[]{s});
+        // (the second only so that it gets its region with the others: UnderGlass draws it)
+        shapes.put(block, new Shape[]{s, wet});
     }
 
     /** Adds to "shut" what a piece covers that is drawn turned to any of the four sides. */

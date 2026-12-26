@@ -434,7 +434,12 @@ public class TestKit extends Mod{
                 if(warmCrafters >= 0f){
                     // warmcrafters=W: every crafter of ours held at that warmup, each frame (as if at work)
                     for(var bd : Vars.state.teams.get(Vars.player.team()).buildings){
-                        if(bd instanceof mindustry.world.blocks.production.GenericCrafter.GenericCrafterBuild g) g.warmup = warmCrafters;
+                        if(bd instanceof mindustry.world.blocks.production.GenericCrafter.GenericCrafterBuild g){
+                            g.warmup = warmCrafters;
+                            // (and what turns in it, turns)
+                            if(!Vars.state.isPaused()) g.totalProgress += warmCrafters * Time.delta;
+                        }
+                        if(bd instanceof mindustry.world.blocks.power.ThermalGenerator.ThermalGeneratorBuild g) g.sum = g.productionEfficiency = warmCrafters;
                     }
                 }
                 if(hitWalls && !Vars.state.isPaused()){
