@@ -1503,9 +1503,13 @@ public class Scene{
                     Draw.blit(source, shader);
                     // the lights left out of this full square: painted plain within it (as paintPlain paints the ones
                     // left out of the frame's list) - else they stopped at its edge, in a hard square
+                    // (Only into the light's own picture. The shading of blocks and units goes through here too, with lightMode
+                    // still as the light pass left it: the glows were painted onto the world itself and the blending was left
+                    // off, so every square after a full one was overwritten with grey instead of shaded.)
                     if(droppedHere.size > 0){
-                        if(lightMode == 0) paintDropped();
-                        else if(lightMode == 4){
+                        boolean lights = shader == lightShader || shader == lightMrtShader;
+                        if(lights && lightMode == 0) paintDropped();
+                        else if(lights && lightMode == 4){
                             // plain glows belong to the light only, not to the picture of its direction
                             mrtOutputs(true);
                             paintDropped();

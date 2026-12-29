@@ -3483,9 +3483,11 @@ public class TestKit extends Mod{
         if(baseMany > 0){
             int lit = 0;
             float hw = Core.camera.width / 2f, hh = Core.camera.height / 2f;
-            for(var b : mindustry.gen.Groups.build){
-                if(lit >= baseMany) break;
-                if(Math.abs(b.x - Core.camera.position.x) > hw || Math.abs(b.y - Core.camera.position.y) > hh) continue;
+            // (tile by tile: walls and the like are not in Groups.build)
+            int tx0 = (int)((Core.camera.position.x - hw) / 8f), tx1 = (int)((Core.camera.position.x + hw) / 8f), ty0 = (int)((Core.camera.position.y - hh) / 8f), ty1 = (int)((Core.camera.position.y + hh) / 8f);
+            for(int ty = ty0; ty <= ty1 && lit < baseMany; ty++) for(int tx = tx0; tx <= tx1 && lit < baseMany; tx++){
+                var b = Vars.world.build(tx, ty);
+                if(b == null || b.tile.x != tx || b.tile.y != ty) continue;
                 Drawf.light(b.x, b.y, 65f, Color.valueOf("ffd37f"), 0.5f);
                 lit++;
             }
