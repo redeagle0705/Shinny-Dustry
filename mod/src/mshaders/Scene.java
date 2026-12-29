@@ -1383,6 +1383,9 @@ public class Scene{
      */
     private void blitByLights(Texture source, Shader shader, int w, int h, int count, float wide, boolean units){
         int cap = lightLimit();
+        // what one draw really has room for (the light limit is a setting, for speed): see "crowded" below
+        // (test: mshaders-test-squarecap - no more than the limit, as before)
+        int most = Core.settings.getBool("mshaders-test-squarecap", false) ? cap : Math.max(cap, shaderLights);
         boolean tiny = w < squaresX * 4 || h < squaresY * 4;
         // all at once: few lights, or all of them fit in one draw and the squares are switched off
         if(count <= 4 || (count <= cap && (tiny || !Core.settings.getBool(ShaderMod.devSquares, true)))){
@@ -1407,9 +1410,11 @@ public class Scene{
         float pad = units ? 4f + 3f * cw / Math.max(unitShades.texture().width, 1) : 0f;
         // The squares to draw (squareStack). A square more lights reach than one draw takes (the light limit) is cut
         // into four, up to maxSplits times, down to squares of 4 pixels; it then looks only at the lights that reached
-        // the square it was cut from (kept in reachPool). One that is still too full keeps the strongest - the frame's
-        // list goes strongest first (pickLights) - and the ones left out of it are remembered (cutThis): next frame they
-        // rank a little lower, so that two lights of about the same strength do not take turns at that place.
+        // the square it was cut from (kept in reachPool). One that is still too full is given all of them after all, as
+        // many as the shader has room for: with the weakest left out, the ground they alone lit was black in the shape
+        // of squares on a dark map, and on a bright one their light went through walls there (paintDropped). Past that
+        // room it keeps the strongest - the frame's list goes strongest first (pickLights) - and the ones left out of
+        // it are remembered (cutThis): next frame they rank a little lower, so that two lights of about the same strength do not take turns at that place.
         // A picture too small to cut up is drawn as one square with the strongest that reach it.
         int todo = 0;
         // (at most this many squares are cut up a pass: every cut adds three draws)
@@ -1453,10 +1458,10 @@ public class Scene{
                         reachPool[start + reached++] = i;
                         if(i >= baseInList) shotsReached++;
                     }
-                    boolean full = reached > cap;
+                    boolean crowded = reached > cap, full = reached > most;
                     // (every top square not drawn yet keeps three cuts of the pass's for itself: the squares go one
                     // after another, and the first crowded one took them all, its neighbours left with none)
-                    if(full && depth < maxSplits && splitsLeft > topsLeft * 3 && x1 - x0 >= 8 && y1 - y0 >= 8){
+                    if(crowded && depth < maxSplits && splitsLeft > topsLeft * 3 && x1 - x0 >= 8 && y1 - y0 >= 8){
                         splitsLeft--;
                         // the four quarters look only at the lights that reached this square
                         reachUsed = start + reached;
@@ -1470,9 +1475,9 @@ public class Scene{
                     }
                     // Too full and not to be cut further: the strongest, but the shots keep an eighth of the places as
                     // they do in the frame's list (the list goes the base's lights first, so the shots were the ones left
-                    // out - all of them). The ones left out are remembered (cutThis).
-                    int shotRoom = full ? Math.min(shotsReached, cap / 8) : shotsReached, baseRoom = full ? cap - shotRoom : reached;
-                    if(full) squaresFull++;
+                    // out - all of them), and what the base leaves free. The ones left out are remembered (cutThis).
+                    int shotRoom = full ? Math.min(shotsReached, Math.max(most / 8, most - (reached - shotsReached))) : shotsReached, baseRoom = full ? most - shotRoom : reached;
+                    if(crowded) squaresFull++;
                     for(int j = 0; j < reached; j++){
                         int i = reachPool[start + j];
                         boolean shot = i >= baseInList;
