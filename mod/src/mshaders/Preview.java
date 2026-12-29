@@ -100,7 +100,8 @@ class Preview{
 
     /** The panel shows "own" (with its pictures, or else those of "fallback", the switch above it) when the pointer comes onto that element. */
     static void attach(Element e, String own, String fallback){
-        if(e == null || own == null) return;
+        // (the notice of new versions changes nothing in the picture)
+        if(e == null || own == null || own.equals(ShaderMod.updatesOn)) return;
         rows.put(own, e);
         e.hovered(() -> {
             row = e;

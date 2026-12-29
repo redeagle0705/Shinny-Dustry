@@ -43,6 +43,22 @@ class ArtSwitch{
         }
     }
 
+    /**
+     * The mod's real root back, before a new version is put in its place: the game closes the old jar only when the root
+     * is a zip (Mods.loadMod), and Windows does not delete a jar that is open - the old one stayed beside the new.
+     */
+    static void unhide(){
+        try{
+            LoadedMod mod = Vars.mods.getMod(ShaderMod.class);
+            if(mod == null || !(mod.root instanceof NoArt hidden)) return;
+            var field = LoadedMod.class.getField("root");
+            field.setAccessible(true);
+            field.set(mod, hidden.inner);
+        }catch(Throwable t){
+            Log.err("[mshaders] could not give the mod's folder back", t);
+        }
+    }
+
     /** The mod's folder, but with no sprites-override/ in it. */
     static class NoArt extends Fi{
         final Fi inner;

@@ -24,7 +24,7 @@ public class ShaderMod extends Mod{
     powerOn = "mshaders-power", powerStrength = "mshaders-power-strength", factoriesOn = "mshaders-factories",
     orePeekOn = "mshaders-ore-peek", topPeekOn = "mshaders-top-peek", weatherOn = "mshaders-weather", weatherStrength = "mshaders-weather-strength", weatherRain = "mshaders-weather-rain", weatherSnow = "mshaders-weather-snow", weatherSand = "mshaders-weather-sand", weatherSpore = "mshaders-weather-spore", weatherSnowPile = "mshaders-weather-snow-pile", weatherSandPile = "mshaders-weather-sand-pile", weatherSporePile = "mshaders-weather-spore-pile", weatherFog = "mshaders-weather-fog", wetOn = "mshaders-wet", cloudsOn = "mshaders-clouds", cloudsStrength = "mshaders-clouds-strength",
     heatOn = "mshaders-heat", heatStrength = "mshaders-heat-strength", beamsOn = "mshaders-beams",
-    artOn = "mshaders-art", fireOn = "mshaders-fire", menuWorldOn = "mshaders-menu-world", menuOwnSectors = "mshaders-menu-own-sectors", hitHeatOn = "mshaders-hit-heat", hitHeatStrength = "mshaders-hit-heat-strength", tracksOn = "mshaders-tracks", tracksStrength = "mshaders-tracks-strength", wakesOn = "mshaders-wakes", wakesStrength = "mshaders-wakes-strength",
+    artOn = "mshaders-art", fireOn = "mshaders-fire", menuWorldOn = "mshaders-menu-world", menuOwnSectors = "mshaders-menu-own-sectors", updatesOn = "mshaders-updates", hitHeatOn = "mshaders-hit-heat", hitHeatStrength = "mshaders-hit-heat-strength", tracksOn = "mshaders-tracks", tracksStrength = "mshaders-tracks-strength", wakesOn = "mshaders-wakes", wakesStrength = "mshaders-wakes-strength",
     dayCampaign = "mshaders-day-campaign", dayOwn = "mshaders-day-own", dayMinutes = "mshaders-day-minutes", dayTint = "mshaders-day-tint",
     smokeShadowsOn = "mshaders-smoke-shadows", smokeShadowsStrength = "mshaders-smoke-shadows-strength",
     cutawayStyle = "mshaders-cutaway", cutawaySize = "mshaders-cutaway-size",
@@ -108,7 +108,7 @@ public class ShaderMod extends Mod{
             cutawayStyle, 1, cutawaySize, 100, orePeekOn, true, topPeekOn, true, weatherOn, true, weatherStrength, 100, weatherRain, 100, weatherSnow, 100, weatherSand, 100, weatherSpore, 100, weatherSnowPile, 100, weatherSandPile, 100, weatherSporePile, 100, weatherFog, 100, wetOn, true, cloudsOn, false, cloudsStrength, 100, heatOn, true, heatStrength, 100, beamsOn, true, hitHeatOn, true, hitHeatStrength, 100, artOn, true, tracksOn, true, tracksStrength, 100, wakesOn, true, wakesStrength, 100, dayCampaign, true, dayOwn, false, dayMinutes, 12, dayTint, 100, smokeShadowsOn, true, smokeShadowsStrength, 100,
             powerOn, true, powerStrength, 100, BatteryLamps.key, true, factoriesOn, true,
             lightningMode, 1, lightningFlash, 100, burnMode, 1,
-            fireOn, true, menuWorldOn, true, menuOwnSectors, true,
+            fireOn, true, menuWorldOn, true, menuOwnSectors, true, updatesOn, true,
             coresOn, true, vaporOn, true, vaporStrength, 100,
             shotsOn, true, shotsFlash, 100, shotsGlow, 100, shotsWave, 100, shotsCharge, 100, interceptsOn, true, healsOn, true, buildsOn, true, constructOn, true, assembleOn, true, unitsLook, 1,
             blastsOn, true, blastsShock, 100, blastsFlash, 100, blastsScorch, 100, blastsScorchTime, 5, blastsDust, 100, blastsBounce, true,
@@ -171,6 +171,7 @@ public class ShaderMod extends Mod{
         Factories.init();
         MenuWorld.init();
         LogoLight.init();
+        Updates.init();
         Preview.init();
         Mips.init();
         try{
@@ -408,6 +409,7 @@ public class ShaderMod extends Mod{
             // (after the sliders: they go by the switch above them, the colour pass)
             f.check(menuWorldOn, true);
             f.check(menuOwnSectors, true);
+            f.check(updatesOn, true);
         });
 
         // The two switches for those who draw pictures are no effects: they sit with the game's own developer options
