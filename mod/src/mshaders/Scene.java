@@ -2107,6 +2107,10 @@ public class Scene{
      */
     static final int SWARM_ON = 96, SWARM_OFF = 64;
     private boolean swarm;
+    /** The lights a frame takes when they are put into groups: moves to frameLights a few at a time (pickLights). */
+    private float groupPlaces;
+    private long limitFrame = -1;
+    private int frameLimit, placesFor;
     /** Where the lights stood that had a place in the frame before (pickLights runs more than once a frame: the last). */
     private arc.struct.IntSet shownLast = new arc.struct.IntSet(), shownThis = new arc.struct.IntSet();
     private long shownFrame = -1;
@@ -2305,13 +2309,26 @@ public class Scene{
         {
             // (by the units' lights in view the frame before: mergeUnits counts them)
             int unitsSeen = tap.mergeUnitsSeen;
-            swarm = !Core.settings.getBool("mshaders-test-noswarm", false) && (swarm ? unitsSeen >= SWARM_OFF : unitsSeen > SWARM_ON);
-            int limit = frameLights();
+            if(frame != limitFrame) swarm = !Core.settings.getBool("mshaders-test-noswarm", false) && (swarm ? unitsSeen >= SWARM_OFF : unitsSeen > SWARM_ON);
             clustered = LightClusters.on();
+            int limit = frameLights();
+            if(!clustered) groupPlaces = 0f;
+            else{
+                // (in groups: not all at once when a swarm comes or goes - half of the base would be regrouped in one frame)
+                // (at once when the setting changes, or the menu's scene gives way to the game)
+                int setting = lightLimit();
+                if(groupPlaces <= 0f || placesFor != setting) groupPlaces = limit;
+                else if(frame != limitFrame) groupPlaces = arc.math.Mathf.approach(groupPlaces, limit, 0.75f * setting * Math.min(Core.graphics.getDeltaTime(), 0.1f));
+                placesFor = setting;
+                limit = Math.round(groupPlaces);
+            }
+            limitFrame = frame;
+            frameLimit = limit;
             if(clustered){
-                // all the lights in view as groups, no more than the light limit (LightClusters): none painted plain
-                int room = lightLimit();
-                clusters.run(tap, room, onePool ? room : room - room / 8, cx, cy, hw, hh);
+                // all the lights in view as groups, no more than a frame takes (LightClusters): none painted plain
+                // (as many as without groups - on a PC twice the light limit, which is that of a square; measured on a
+                // big base at 1920x1080 it costs next to nothing, and the more groups the less there is to regroup)
+                clusters.run(tap, limit, onePool ? limit : limit - limit / 8, cx, cy, hw, hh);
             }else tap.mergeUnits(onePool ? limit : limit - limit / 8, cx, cy, hw, hh);
         }
         float[] d = tap.data.items;
@@ -2367,7 +2384,8 @@ public class Scene{
         // would take it back. (Lights left without a place are not lost: they are painted as plain round glows, not
         // stopped by blocks - paintPlain, and drawGameLighting on dark maps. Power lines are not among them at all:
         // LightTap.beams.)
-        int limit = frameLights(), share = onePool ? limit : limit - limit / 8;
+        // (in groups they are shared out already, the ones fading out included: LightClusters)
+        int limit = frameLimit, share = onePool || clustered ? limit : limit - limit / 8;
         room[1] = Math.min(seen[1], share);
         room[0] = Math.min(seen[0], limit - room[1]);
         for(int g = 0; g < 2; g++) cut[g] = cutOf(d, n, g, seen[g], room[g]);

@@ -24,15 +24,16 @@ import arc.struct.*;
  * turned, do blur into one soft shadow like that. The blocks of the group's own buildings let its light out
  * (the own-building distance grows by the spread), and the units of a group of units are not in the way of it.
  *
- * Smoothly: a group that was split or put together this frame comes in over FADE seconds, and the ones it takes over
- * from go on shining (HOLD) and then fade out - it never goes dark in between (dark maps keep the brightest light of a
- * pixel, not the sum). A group that loses or gains a light (a unit flying from one square into the next) does not jump:
- * the step is taken away again over SLIDE seconds. The split chosen last frame is kept unless another is clearly more
- * wrong (KEEP).
+ * Smoothly: a group that was split or put together this frame comes in over a fade (FADE seconds, on dark maps
+ * FADE_DARK), and the ones it takes over from go out as it comes. Where lights add up they fade out at once; dark maps
+ * keep the brightest light of a pixel, not the sum, so there the old ones shine on in full until the new one is there.
+ * A group whose lights nothing fading still shows starts in full: nothing is ever dark in between (covered). A group
+ * that loses or gains a light (a unit flying from one square into the next) does not jump: the step is taken away again
+ * over SLIDE seconds. The split chosen last frame is kept unless another is clearly more wrong (KEEP).
  */
 public class LightClusters{
     static final int LEVELS = 7;
-    static final float CELL = 16f, FADE = 0.12f, HOLD = 0.1f, SLIDE = 0.15f, KEEP = 1.5f;
+    static final float CELL = 16f, FADE = 0.35f, FADE_DARK = 0.2f, SLIDE = 0.15f, KEEP = 1.5f;
     /** Out of the places, the share left for groups that are still fading out. */
     static final float SPARE = 0.12f;
     /** A group's light: wider than its widest by this much of how far its lights lie from the middle; its strength x this (test keys mshaders-test-clusterwiden, -clusterop). */
@@ -53,8 +54,10 @@ public class LightClusters{
     private final LongSeq gone = new LongSeq();
     private LongMap<Boolean> lastCut = new LongMap<>(), thisCut = new LongMap<>();
     private LongMap<Boolean> lastSplit = new LongMap<>(), thisSplit = new LongMap<>();
-    /** The groups over last frame's cut (and this frame's, being made). */
-    private LongMap<Boolean> lastAbove = new LongMap<>(), thisAbove = new LongMap<>();
+    /** This frame's groups that are fading out: how much of their lights they still show (0..1), and the choice of them. */
+    private final LongMap<Float> cover = new LongMap<>();
+    private final LongSeq retiring = new LongSeq();
+    private float[] strengths = new float[64], sorted = new float[64];
 
     // what is left over for the lights written out (Scene.pickLights reads it)
     /** The first entry of tap.data written here; before it, lights left as they were. */
@@ -66,6 +69,8 @@ public class LightClusters{
 
     private final FloatSeq out = new FloatSeq(), keep = new FloatSeq();
     private long frame = -1;
+    /** Lights add up on this map (no lighting rule); on a dark one the brightest of a pixel counts. */
+    private boolean adds;
 
     /** Whether lights are put into groups (the setting; test key mshaders-test-noclusters: never). */
     static boolean on(){
@@ -84,13 +89,14 @@ public class LightClusters{
         float dt = Math.min(Core.graphics.getDeltaTime(), 0.1f);
         CLUSTER_WIDEN = Core.settings.getInt("mshaders-test-clusterwiden", 30) / 100f;
         CLUSTER_OP = Core.settings.getInt("mshaders-test-clusterop", 80) / 100f;
+        adds = !tap.gameLighting();
+        int unitsIn = 0;
         float[] d = tap.data.items;
         int n = tap.data.size / LightTap.stride, st = LightTap.stride;
         nodeCount = 0;
         index.clear();
         keep.clear();
         lightsIn = 0;
-        int shotsIn = 0;
         // the trees
         for(int i = 0; i < n; i++){
             int o = i * st;
@@ -102,7 +108,6 @@ public class LightClusters{
                 continue;
             }
             lightsIn++;
-            if(d[o + 8] < 0.5f) shotsIn++;
             int group = d[o + 8] > 0.5f ? 1 : 0, air = d[o + 7] > 0f ? 1 : 0, hue = hueOf(d[o + 3], d[o + 4], d[o + 5]);
             int at = -1;
             for(int level = LEVELS - 1; level >= 0; level--){
@@ -113,6 +118,7 @@ public class LightClusters{
             }
             // the light itself, under the smallest square (known by what gives it, else by its place)
             int id = tap.stableId(d[o], d[o + 1]);
+            if(group == 1 && id != 0) unitsIn++;
             long own = (15L << 60) | ((long)group << 59) | ((long)air << 58) | ((long)hue << 55) | ((id != 0 ? id : Float.floatToIntBits(d[o]) * 31 + Float.floatToIntBits(d[o + 1])) & 0xffffffffL);
             int leaf = node(own, at, i);
             add(leaf, d, o, w);
@@ -147,36 +153,56 @@ public class LightClusters{
         thisCut.clear();
         thisSplit.clear();
         int usable = Math.max(room - Math.max((int)(room * SPARE), 2), 1);
-        // (the shots' share is theirs only while there are shots: with none, the base takes all of it)
-        baseRoom = Math.max(baseRoom, room - shotsIn);
+        // (The base's share is the same whether anything is firing or not. It used to get what the shots left, so with the
+        // limit at 64 it had anything from 56 to 64 places, another number with every shot that came or went - and each
+        // time groups of the base were split or put together again: its lights blinked with the shooting.)
         int baseUsable = Math.min(Math.max(baseRoom - Math.max((int)(baseRoom * SPARE), 1), 1), usable);
-        cutGroup(1, baseUsable);
-        cutGroup(0, Math.max(usable - cut.size, 1));
+        cutGroup(tap, 1, baseUsable);
+        cutGroup(tap, 0, Math.max(usable - cut.size, 1));
 
-
-        // the lights: each group of the cut, smoothed; then last frame's that are still there but no longer in it, fading out
+        // the lights: last frame's groups that are still there but no longer in the cut, fading out; then the cut, smoothed
         out.clear();
         spreads.clear();
         codes.clear();
-        fading = 0;
+        for(int c = 0; c < cut.size; c++) thisCut.put(keys[cut.get(c)], true);
+        fadeOut(tap, d, dt, room - cut.size);
         for(int c = 0; c < cut.size; c++){
             int k = cut.get(c);
-            long key = keys[k];
-            thisCut.put(key, true);
-            float[] s = states.get(key);
+            float[] s = states.get(keys[k]);
             boolean fresh = s == null;
             if(fresh){
                 s = new float[STATE];
-                states.put(key, s);
-                // in for a group that took over from others: from nothing; one that only came into view: at once
-                s[ALPHA] = replaces(k) ? 0f : 1f;
+                states.put(keys[k], s);
             }
-            s[ALPHA] = Math.min(s[ALPHA] + dt / FADE, 1f);
+            // where lights add up: just what the ones going out leave to it, so together they are always one light; on a
+            // dark map it comes in under the old ones while they shine in full, and is there in full as soon as they do not
+            float over = covered(k);
+            s[ALPHA] = adds ? 1f - over : over >= 0.99f ? Math.min(s[ALPHA] + dt / FADE_DARK, 1f) : 1f;
             s[RETIRE] = 0f;
-            emit(tap, d, k, s, fresh, dt, 1f);
-            for(int p = parent[k]; p >= 0; p = parent[p]) thisAbove.put(keys[p], true);
+            emit(tap, d, k, s, fresh, dt);
         }
-        int left = room - cut.size;
+        // the cut of this frame is the one the next frame takes over from (fading groups included)
+        var t = lastCut;
+        lastCut = thisCut;
+        thisCut = t;
+        var u = lastSplit;
+        lastSplit = thisSplit;
+        thisSplit = u;
+
+        lightsOut = out.size / st;
+        // (LightTap.mergeUnits is not run then: whether a swarm is in view - Scene.swarm - goes by this)
+        tap.mergeUnitsSeen = unitsIn;
+        tap.data.clear();
+        tap.data.addAll(keep);
+        first = tap.data.size / st;
+        tap.data.addAll(out);
+    }
+
+    /** Writes the groups that others took over from, at most "left" of them, and notes how much of their lights they still show (cover). */
+    private void fadeOut(LightTap tap, float[] d, float dt, int left){
+        cover.clear();
+        retiring.clear();
+        fading = 0;
         for(var e : states){
             if(thisCut.containsKey(e.key)) continue;
             int k = index.get(e.key, -1);
@@ -186,44 +212,76 @@ public class LightClusters{
                 gone.add(e.key);
                 continue;
             }
-            // taken over by another group: shines on a moment, then fades
+            boolean before = s[RETIRE] > 0f;
             s[RETIRE] += dt;
-            float a = s[RETIRE] < HOLD ? s[ALPHA] : s[ALPHA] * (1f - (s[RETIRE] - HOLD) / FADE);
-            if(a <= 0.02f || left <= 0){
+            // (it fades from as far as it had come in; back in the cut, it goes on from there)
+            if(adds || s[RETIRE] >= FADE_DARK) s[ALPHA] -= dt / (adds ? FADE : FADE_DARK);
+            if(s[ALPHA] <= 0.02f){
                 gone.add(e.key);
                 continue;
             }
-            left--;
+            if(strengths.length <= retiring.size) strengths = java.util.Arrays.copyOf(strengths, strengths.length * 2);
+            // (more than there are places: the ones already fading first, then the strongest; what one left out no longer
+            // shows, the ones that take over from it show at once - covered)
+            strengths[retiring.size] = sum[k * 12 + W] / (1f + sum[k * 12 + W]) + (before ? 1f : 0f);
+            retiring.add(e.key);
+        }
+        float least = -1f;
+        if(retiring.size > left && left > 0){
+            if(sorted.length < retiring.size) sorted = new float[strengths.length];
+            System.arraycopy(strengths, 0, sorted, 0, retiring.size);
+            java.util.Arrays.sort(sorted, 0, retiring.size);
+            least = sorted[retiring.size - left];
+        }
+        for(int i = 0; i < retiring.size; i++){
+            long key = retiring.get(i);
+            if(fading >= left || strengths[i] < least){
+                gone.add(key);
+                continue;
+            }
+            float[] s = states.get(key);
             fading++;
-            thisCut.put(e.key, true);
-            emit(tap, d, k, s, false, dt, a / Math.max(s[ALPHA], 0.001f));
+            thisCut.put(key, true);
+            cover.put(key, s[ALPHA]);
+            emit(tap, d, index.get(key, -1), s, false, dt);
         }
         for(int g = 0; g < gone.size; g++) states.remove(gone.get(g));
         gone.clear();
-        // the cut of this frame is the one the next frame takes over from (fading groups included)
-        var t = lastCut;
-        lastCut = thisCut;
-        thisCut = t;
-        var u = lastSplit;
-        lastSplit = thisSplit;
-        thisSplit = u;
-        var v = lastAbove;
-        lastAbove = thisAbove;
-        thisAbove = v;
-        thisAbove.clear();
-
-        lightsOut = out.size / st;
-        tap.data.clear();
-        tap.data.addAll(keep);
-        first = tap.data.size / st;
-        tap.data.addAll(out);
     }
 
-    /** A group's state: the light written last (0..8), how far it has faded in, how long it has been fading out, how many lights it had, and the step being taken away (x, y, radius). */
+    /**
+     * How much of the light of a group is still shown by the ones it takes over from (0..1): ones over it (it was split)
+     * and groups under it, by their share of its lights (they were put together) - all of them, as there can be several
+     * when groups are split again while the last ones still fade. Where lights add up their sum, else the brightest.
+     * Nothing if it only came into view, if there was no place for the old ones to fade out in, or if they went with
+     * their lights. (A shot has no name but its place, so it is new in every frame: it follows the fading of the group it
+     * came out of. It had started from nothing in each frame, dark until that group was gone.)
+     */
+    private float covered(int k){
+        if(cover.size == 0) return 0f;
+        float all = coveredUnder(k) / Math.max(sum[k * 12 + W], 0.0001f);
+        for(int p = parent[k]; p >= 0; p = parent[p]){
+            Float over = cover.get(keys[p]);
+            if(over != null) all = adds ? all + over : Math.max(all, over);
+        }
+        return Mathf.clamp(all);
+    }
+
+    private float coveredUnder(int k){
+        float all = 0f;
+        for(int c = firstChild[k]; c >= 0; c = nextSibling[c]){
+            Float over = cover.get(keys[c]);
+            float own = over == null ? 0f : over * sum[c * 12 + W], under = coveredUnder(c);
+            all += adds ? own + under : Math.max(own, under);
+        }
+        return all;
+    }
+
+    /** A group's state: the light written last (0..8), how far it has faded in, how long since another took over, how many lights it had, and the step being taken away (x, y, radius). */
     private static final int STATE = 15, ALPHA = 9, RETIRE = 10, COUNT = 11, CORR = 12;
 
-    /** Writes the light of group k: smoothed by its state (s[0..8] the light last written, before the fade), times "fade". */
-    private void emit(LightTap tap, float[] d, int k, float[] s, boolean fresh, float dt, float fade){
+    /** Writes the light of group k: smoothed by its state (s[0..8] the light last written), times how far it has faded in. */
+    private void emit(LightTap tap, float[] d, int k, float[] s, boolean fresh, float dt){
         int st = LightTap.stride, b = k * 12;
         float x, y, r, cr, cg, cb, op, h, spread, code;
         if(light[k] >= 0 && count[k] == 1){
@@ -261,7 +319,7 @@ public class LightClusters{
         s[0] = ox; s[1] = oy; s[2] = or; s[3] = cr; s[4] = cg; s[5] = cb; s[6] = op; s[7] = h; s[8] = spread;
         int group = (int)(keys[k] >>> 59 & 1L);
         out.add(ox, oy, or, cr);
-        out.add(cg, cb, op * s[ALPHA] * fade, h);
+        out.add(cg, cb, op * s[ALPHA], h);
         out.add(group == 1 ? 1f : 0f);
         spreads.add(spread);
         if(!(light[k] >= 0 && count[k] == 1)){
@@ -278,7 +336,7 @@ public class LightClusters{
 
 
     /** Splits the groups of that kind (base 1, shots 0) from the top until "room" lights. */
-    private void cutGroup(int group, int room){
+    private void cutGroup(LightTap tap, int group, int room){
         heap.clear();
         int start = cut.size;
         for(int k = 0; k < nodeCount; k++){
@@ -289,7 +347,10 @@ public class LightClusters{
             int k = pop();
             int kids = 0;
             for(int c = firstChild[k]; c >= 0; c = nextSibling[c]) kids++;
-            if(kids == 0 || used + kids - 1 > room){
+            // (a few places are only for groups split before: a place that comes free and goes again, at the very limit,
+            // would else split a group and put it together again each time)
+            int most = lastSplit.containsKey(keys[k]) ? room : room - Math.max(room / 12, 2);
+            if(kids == 0 || used + kids - 1 > most){
                 cut.add(k);
                 continue;
             }
@@ -297,7 +358,27 @@ public class LightClusters{
             used += kids - 1;
             for(int c = firstChild[k]; c >= 0; c = nextSibling[c]) push(descend(c));
         }
-        if(cut.size - start > room) cut.size = start + room;
+        // more kinds of light than places (a very low limit): the strongest have them, the rest are plain glow
+        while(cut.size - start > room){
+            int weakest = start;
+            for(int c = start + 1; c < cut.size; c++) if(weaker(cut.get(c), cut.get(weakest))) weakest = c;
+            plainUnder(tap, cut.removeIndex(weakest));
+        }
+    }
+
+    private boolean weaker(int a, int b){
+        float wa = sum[a * 12 + W] * (lastCut.containsKey(keys[a]) ? 1.15f : 1f), wb = sum[b * 12 + W] * (lastCut.containsKey(keys[b]) ? 1.15f : 1f);
+        return wa != wb ? wa < wb : keys[a] < keys[b];
+    }
+
+    private void plainUnder(LightTap tap, int k){
+        // (shown in full as plain glow: its old light does not fade out on top of it)
+        states.remove(keys[k]);
+        if(light[k] >= 0){
+            keep.addAll(tap.data.items, light[k] * LightTap.stride, LightTap.stride);
+            keep.items[keep.size - LightTap.stride + 8] = LightTap.plain;
+        }
+        for(int c = firstChild[k]; c >= 0; c = nextSibling[c]) plainUnder(tap, c);
     }
 
     /** Down a chain of groups with one child each (splitting those costs nothing). */
@@ -345,17 +426,6 @@ public class LightClusters{
         }
         heap.set(i, last);
         return top;
-    }
-
-    /**
-     * Whether a new group takes over from groups of last frame's cut: one over it was in that cut (it was split), or
-     * groups under it were (they were put together). Else it only came into view, or a light moved into a square
-     * that had none: there at once.
-     */
-    private boolean replaces(int k){
-        if(lastAbove.containsKey(keys[k])) return true;
-        for(int p = parent[k]; p >= 0; p = parent[p]) if(lastCut.containsKey(keys[p])) return true;
-        return false;
     }
 
     private static long key(int level, int group, int air, int hue, int gx, int gy){

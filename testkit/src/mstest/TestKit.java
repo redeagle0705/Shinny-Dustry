@@ -78,8 +78,10 @@ import java.lang.reflect.*;
  *   flash=true     a still muzzle flash next to the spawned unit
  *   boom=true      the explosion effect of a thorium reactor next to the first test lamp (after blocks=true); nothing is destroyed
  *   many=N         N weak lights of equal strength over the view (a busy base)
+ *   edgeshots=N    0 to N shot lights just outside the view, their number changing: do the lights of the base blink with them?
  *   illuminator=true  a real Illuminator block with power (blocks scene)   tick=N  set the game clock
  *   flicker=true   report how much 8 frames in a row differ
+ *   flickerset=KEY:A:B:..  while those frames are taken: the setting (a whole number) to A after 5 frames, to B 5 later ..
  *   dark=true      switch on the map lighting rule (the game's own darkness and lights)
  *   fps=true       report the frame rate of the shot (vsync and the fps cap are switched off in the test profile)
  *   gl=true        report what a frame of the shot asks of the graphics card: draw calls, texture bindings, shader switches
@@ -192,12 +194,13 @@ public class TestKit extends Mod{
     /** heldshot=F: a shot of the first unit of the row, held at the first test lamp with that share of its time used up (0..1); below 0 = none. */
     float heldShot = -1f, heldDx, heldDy;
     mindustry.gen.Bullet shotHeld;
-    int many, baseMany;
+    int many, baseMany, edgeShots;
     /** many=N: how far out from the middle of the view they are scattered, a share of the view (0.45 = over all of it; small = packed together, as a swarm's missiles). */
     float manySpread = 0.45f;
     float[] beamPos;
     byte[] lastFrame;
     int flickerFrames, flickerCount = 8;
+    String[] flickerSet;
     int bolts, burn;
     float lastBurn = -1000f;
     boolean rtsHooked, rtsDriven;
@@ -720,6 +723,7 @@ public class TestKit extends Mod{
             spriteFb(names);
         }
         if(flickerShot && elapsed >= need && flickerFrames < flickerCount){
+            if(flickerSet != null && flickerFrames > 0 && flickerFrames % 5 == 0 && flickerFrames / 5 < flickerSet.length) Core.settings.put(flickerSet[0], Integer.parseInt(flickerSet[flickerFrames / 5]));
             int w = Core.graphics.getWidth(), h = Core.graphics.getHeight();
             byte[] px = ScreenUtils.getFrameBufferPixels(0, 0, w, h, true);
             // dumpframes=N: the first N frames of the comparison saved as pictures (to look at a frame that blinks)
@@ -751,7 +755,7 @@ public class TestKit extends Mod{
                 long all = 0;
                 for(int i = 0; i < px.length; i += 4) all += (px[i] & 0xff) + (px[i + 1] & 0xff) + (px[i + 2] & 0xff);
                 float luma = all / (float)(px.length / 4 * 3);
-                flickerLumas.append(flickerFrames == 0 ? "" : " ").append(Strings.fixed(luma, 1));
+                flickerLumas.append(flickerFrames == 0 ? "" : " ").append(Strings.fixed(luma, 2));
                 flickerLumaSeq.add(luma);
                 flickerFrameIds.add(Core.graphics.getFrameId());
             }
@@ -760,7 +764,7 @@ public class TestKit extends Mod{
             if(flickerFrames < flickerCount) return;
             line("  frame-to-frame change over 8 frames in a row: largest mean difference " + Strings.fixed(flickerMean, 3)
                 + " (of 255), largest share of pixels changing by more than 12: " + Strings.fixed(flickerMax * 100f, 2) + "%");
-            if(flickerCount <= 16) line("  mean brightness of those frames: " + flickerLumas);
+            line("  mean brightness of those frames: " + flickerLumas);
             line("  frames with many pixels jumping:" + (flickerSpikes.length() == 0 ? " none" : flickerSpikes.toString()));
             // One frame (or two) brighter or darker than the frames around it, then back: a blink of the whole picture
             // or of a large part of it (falling snow changes many pixels a little, the mean hardly).
@@ -1081,6 +1085,8 @@ public class TestKit extends Mod{
                 }
                 case "many" -> many = Integer.parseInt(v);
                 case "basemany" -> baseMany = Integer.parseInt(v);
+                case "flickerset" -> flickerSet = v.equals("false") ? null : v.split(":");
+                case "edgeshots" -> edgeShots = Integer.parseInt(v);
                 case "manyspread" -> manySpread = Float.parseFloat(v);
                 case "illuminator" -> placeIlluminator();
                 case "lampconfig" -> {
@@ -3483,6 +3489,11 @@ public class TestKit extends Mod{
                 Drawf.light(b.x, b.y, 65f, Color.valueOf("ffd37f"), 0.5f);
                 lit++;
             }
+        }
+        // edgeshots=N: 0 to N lights of shots just past the right edge of the view, another number every 12 frames: counted
+        // among the lights in view but lighting nothing in it - with freeze=true whatever changes on screen is a false blink
+        for(int i = 0, now = edgeShots == 0 ? 0 : (int)(Core.graphics.getFrameId() / 12 * 5 % (edgeShots + 1)); i < now; i++){
+            Drawf.light(Core.camera.position.x + Core.camera.width / 2f + 70f, Core.camera.position.y + (i - now / 2f) * 20f + 3f, 20f, Color.valueOf("ffe08a"), 0.3f);
         }
         for(int i = 0; i < many; i++){
             float fx = Mathf.randomSeed(i * 2 + 1, -1f, 1f) * Core.camera.width * manySpread, fy = Mathf.randomSeed(i * 2 + 2, -1f, 1f) * Core.camera.height * manySpread;
