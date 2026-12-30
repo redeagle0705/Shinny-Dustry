@@ -1310,6 +1310,17 @@ public class TestKit extends Mod{
                 case "pave" -> pave(v);
                 case "churn" -> churn = Boolean.parseBoolean(v);
                 case "construct" -> construct = Boolean.parseBoolean(v);
+                case "brokenicon" -> {
+                    // brokenicon=BLOCK: that block has a missing icon, as a careless content mod's
+                    try{
+                        var field = mindustry.world.Block.class.getDeclaredField("generatedIcons");
+                        field.setAccessible(true);
+                        field.set(Vars.content.block(v), new TextureRegion[]{null});
+                        line("  icon of " + v + " taken away: " + (Vars.content.block(v).getGeneratedIcons()[0] == null));
+                    }catch(Exception e){
+                        line("  brokenicon: " + e);
+                    }
+                }
                 case "hot" -> hot = Boolean.parseBoolean(v);
                 case "smoke" -> smoke = Boolean.parseBoolean(v);
                 case "hitwalls" -> hitWalls = Boolean.parseBoolean(v);
@@ -1393,6 +1404,10 @@ public class TestKit extends Mod{
                             line("  weather " + v + " started");
                         }
                     }
+                }
+                case "wind" -> {
+                    // wind=DEG: every weather going on blows that way (two runs to be compared)
+                    for(var st : mindustry.gen.Groups.weather) st.windVector.set(1f, 0f).rotate(Float.parseFloat(v));
                 }
                 case "shore" -> placeShore();
                 case "belt" -> placeBelt();

@@ -93,7 +93,7 @@ public class Assembly{
 
     /** A turret whose head is put together from separate parts, or null. */
     static DrawTurret partsOf(Block b){
-        return b instanceof Turret t && t.drawer instanceof DrawTurret dt && dt.parts.size > 0 && b.getGeneratedIcons().length > 1 ? dt : null;
+        return b instanceof Turret t && t.drawer instanceof DrawTurret dt && dt.parts.size > 0 && iconsOf(b).length > 1 ? dt : null;
     }
 
     static class Finish{
@@ -131,7 +131,7 @@ public class Assembly{
      * the rest over the second.
      */
     static boolean split(Block b){
-        return b.getGeneratedIcons().length > 1;
+        return iconsOf(b).length > 1;
     }
 
     /** Where the beam head's line is: on the half being built. */
@@ -160,7 +160,9 @@ public class Assembly{
         if(icons == null){
             var map = new ObjectIntMap<TextureRegion>();
             for(Block b : Vars.content.blocks()){
-                TextureRegion[] layers = b.getGeneratedIcons();
+                // (a block of another mod with an icon missing: this list is made of all blocks, so it stopped the game as
+                // soon as anything at all was built)
+                TextureRegion[] layers = iconsOf(b);
                 for(int l = 0; l < layers.length; l++){
                     int code = layers.length == 1 ? -1 : l == 0 ? 0 : partsOf(b) != null ? 2 : 1;
                     // (a region shared by blocks - the stands of turrets - keeps the highest meaning)
@@ -186,7 +188,7 @@ public class Assembly{
         Draw.z(Layer.blockBuilding + 0.5f);
         float cx = Core.camera.position.x, cy = Core.camera.position.y, hw = Core.camera.width / 2f + 48f, hh = Core.camera.height / 2f + 48f;
         BuildScan.sites().each(b -> {
-            if(!(b instanceof ConstructBlock.ConstructBuild cb) || cb.current == null || cb.current == Blocks.air) return;
+            if(!(b instanceof ConstructBlock.ConstructBuild cb) || cb.current == null || cb.current == Blocks.air || iconsOf(cb.current).length == 0) return;
             if(Math.abs(cb.x - cx) > hw || Math.abs(cb.y - cy) > hh) return;
             State st = states.get(cb.id);
             if(st == null || st.build != cb || st.block != cb.current){
@@ -240,6 +242,20 @@ public class Assembly{
         Draw.blend(Blending.normal);
         Draw.reset();
         Draw.z(z);
+    }
+
+    private static final TextureRegion[] none = {};
+
+    /** The icons of a block; none if any of them is missing. */
+    static TextureRegion[] iconsOf(Block b){
+        try{
+            TextureRegion[] layers = b.getGeneratedIcons();
+            if(layers == null) return none;
+            for(TextureRegion r : layers) if(r == null) return none;
+            return layers;
+        }catch(Throwable t){
+            return none;
+        }
     }
 
     /** The rotation the game draws layer l of a block at (ConstructBuild.draw). */

@@ -96,7 +96,7 @@ public class FloorFx{
         return current == null ? null : current.layer;
     }
 
-    /** enough texture units for the ice's mirror pictures (8 and 9) */
+    /** enough texture units for the ice's mirror pictures too: the ground's shader reads eleven pictures with them, eight without (FEW_TEXTURES) */
     private boolean unitsForIce;
     private Scene scene;
 
@@ -131,12 +131,12 @@ public class FloorFx{
         current = this;
         this.scene = scene;
         try{
-            unitsForIce = Gl.getInt(Gl.maxTextureImageUnits) >= 10;
+            unitsForIce = Gl.getInt(Gl.maxTextureImageUnits) >= 11 && !Core.settings.getBool("mshaders-test-fewunits", false);
         }catch(Throwable t){
             unitsForIce = false;
         }
         try{
-            layer = new ShaderLayer(new GroundShader(this, ShaderMod.source("mshaders-ground.frag")), false){
+            layer = new ShaderLayer(new GroundShader(this, (unitsForIce ? "" : "#define FEW_TEXTURES\n") + ShaderMod.source("mshaders-ground.frag")), false){
                 // timed for the developer option "time of each step": the floor tiles of these kinds and the shader over them
                 @Override
                 public void begin(){

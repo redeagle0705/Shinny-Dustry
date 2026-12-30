@@ -55,13 +55,17 @@ uniform float u_hasMelt;     // 0 = no such picture
 uniform vec4 u_warm[16];     // hot buildings that have melted their snow: x, y, reach, how far melted (SnowCover.java); reach 0 = not in use
 uniform sampler2D u_solid;   // one texel per tile, linear filtered: red = a solid block stands there (Occluders.java)
 uniform float u_hasSolid;    // 0 = no such picture
+#ifndef FEW_TEXTURES          // (a graphics card that takes only 8 pictures at once: FloorFx puts the #define in front)
 uniform sampler2D u_pileField; // the shape of the sand piles over the view, worked out once a frame (Skies.makeField)
 uniform float u_hasField;    // 0 = not made: worked out here, per pixel
+#endif
 uniform vec4 u_fieldRect;    // the world rectangle it covers: x, y, width, height
 uniform float u_ice;         // strength of the ice look, 1 = default (kind 8)
 uniform float u_reflect;     // the ice's reflection strength, 0 = off
 
+#ifndef FEW_TEXTURES
 #include "mshaders-reflect.glsl"
+#endif
 
 varying vec2 v_texCoords;
 
@@ -279,13 +283,16 @@ vec3 sandOn(vec3 color, vec2 world, float kind, float fine){
             // Sand piles up against the blocks on the side the wind comes from: look downwind for a block - the nearer,
             // the deeper the sand - and a little to each side, so it wraps round the corners and tails off there.
             float pile = 0.0;
+#ifndef FEW_TEXTURES
             if(u_hasSolid > 0.5 && u_hasField > 0.5){
                 // the shape, worked out over the view once this frame (Skies.makeField: the same as below)
                 pile = texture2D(u_pileField, (world - u_fieldRect.xy) / u_fieldRect.zw).r * u_sandPile;
                 float streaks = noise(vec2(along / 70.0 - t * 0.25 * b, across / 6.0));
                 pile = smoothstep(0.30, 0.48, pile * (0.85 + 0.3 * noise(world / 30.0)) + (streaks - 0.5) * 0.2 * (0.5 + b)) * room;
                 pile *= smoothstep(0.0, 0.35, c);
-            }else if(u_hasSolid > 0.5){
+            }else
+#endif
+            if(u_hasSolid > 0.5){
                 // The shape (the maker's drawing, wind blowing down: an upside-down U round each block): a bank on the
                 // face the wind blows onto, and from its corners two tails that run down both sides with the wind and
                 // on past the block - none in the sheltered strip right behind it.
@@ -463,11 +470,13 @@ vec3 iceLook(vec3 color, vec2 world, vec2 eye, float t){
     vec2 fr = world - eye * 0.12;
     float f = noise(fr / 14.0 + vec2(t * 0.010, 0.0)) * noise(fr / 9.0 - vec2(0.0, t * 0.008));
     color += smoothstep(0.40, 0.47, f) * 0.38 * u_ice;
+#ifndef FEW_TEXTURES
     // reflections: steady and barely bent
     if(u_reflect > 0.001){
         vec2 bend = vec2(noise(world / 150.0) - 0.5, noise(world / 150.0 + 0.5) - 0.5) * 1.2;
         color = reflected(color, world, bend, 0.9 + 0.5 * sheen, u_reflect * 0.55 * u_ice, u_reflect * 1.1 * u_ice);
     }
+#endif
     return color;
 }
 

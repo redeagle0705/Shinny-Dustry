@@ -616,7 +616,8 @@ public class Skies{
         if(s.hasUniform("u_hasSolid")) s.setUniformf("u_hasSolid", solid != null ? 1f : 0f);
         // the shape of the piles over the view, worked out once this frame (makeField): on unit 5 in place of the blocks,
         // which the ground then does not need (unit 7 is the tracks', Tracks.applyGround)
-        boolean hasField = solid != null && fieldReady && field != null;
+        // (not where the ground does without that picture: FEW_TEXTURES)
+        boolean hasField = solid != null && fieldReady && field != null && s.hasUniform("u_pileField");
         if(hasField){
             Gl.activeTexture(Gl.texture5);
             field.getTexture().bind(5);
